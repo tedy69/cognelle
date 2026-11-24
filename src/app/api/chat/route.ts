@@ -1,7 +1,7 @@
 import { APICallError, consumeStream, createUIMessageStream, createUIMessageStreamResponse, streamText, type FinishReason, type LanguageModelUsage } from "ai";
 import { z } from "zod";
 import type { Citation, CognelleMessage, MessageStatus } from "@/lib/contracts";
-import { getChatModel } from "@/server/ai";
+import { geminiBillingError, getChatModel } from "@/server/ai";
 import { getConfig } from "@/server/config";
 import { finishChat, reserveChat } from "@/server/conversations";
 import { AppError } from "@/server/errors";
@@ -21,6 +21,8 @@ const chatInput = z.object({
 
 function safeGenerationError(error: unknown) {
   if (error instanceof AppError) return error.message;
+  const billing = geminiBillingError(error);
+  if (billing) return billing.message;
   if (APICallError.isInstance(error) && error.statusCode === 429) {
     return "The model provider reached its rate limit. Try again shortly.";
   }

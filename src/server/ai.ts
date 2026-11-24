@@ -74,8 +74,14 @@ async function reserveEmbeddings(workspaceId: string, units: number) {
   });
 }
 
-export function isTransientProviderError(error: unknown): boolean {
-  return APICallError.isInstance(error) && error.isRetryable;
+export function geminiBillingError(error: unknown) {
+  if (APICallError.isInstance(error) && error.statusCode === 402) {
+    return new AppError(
+      "GEMINI_BILLING_UNAVAILABLE",
+      "The Gemini project cannot process requests because of its billing status. Check the project in Google AI Studio.",
+      503,
+    );
+  }
 }
 
 async function embedInputs(
@@ -106,6 +112,8 @@ async function embedInputs(
     return response.embeddings.map(normalized);
   } catch (error) {
     signal?.throwIfAborted();
+    const billing = geminiBillingError(error);
+    if (billing) throw billing;
     if (APICallError.isInstance(error) && error.statusCode === 429) {
       throw new AppError("PROVIDER_RATE_LIMIT", "Gemini reached its embedding rate limit. Try again later.", 429);
     }

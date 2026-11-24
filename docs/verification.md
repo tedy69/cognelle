@@ -6,7 +6,7 @@ Verified locally on November 24, 2026, using Docker Desktop, real PostgreSQL 17 
 | --- | --- |
 | `pnpm install --frozen-lockfile` | Passed |
 | `pnpm lint` and `pnpm typecheck` | Passed |
-| `pnpm test` | 22 unit tests passed |
+| `pnpm test` | 23 unit tests passed |
 | `TEST_DATABASE_URL=… pnpm test:integration` | 7 real database integration tests passed |
 | `COGNELLE_SCREENSHOTS=1 pnpm test:e2e` | 5 Chromium workflows passed and captured 15 screenshots |
 | WebKit mobile smoke | Dark-mode sign-in and Library passed at 390 × 844 |
@@ -25,4 +25,4 @@ The restored instance accepted sign-in and opened the original synthetic Markdow
 
 See [test setup](testing.md) for repeatable commands and the [retrieval evaluation](evaluation.md) for 26 labeled English and Indonesian queries. The benchmark uses real database retrieval and deterministic embeddings and generation.
 
-The live Gemini smoke test requires an eligible account and API key. A remote VPS rollout, publicly trusted TLS, assistive-technology sessions, and physical mobile keyboard behavior were outside the local verification.
+A live Gemini check resolved both configured model IDs. The first synthetic embedding call returned HTTP 402 because the Gemini project had depleted its prepaid credits. Cognelle reports the billing failure, and a successful live embedding and generation run remains pending. A remote VPS rollout, publicly trusted TLS, assistive-technology sessions, and physical mobile keyboard behavior were outside the local verification.
