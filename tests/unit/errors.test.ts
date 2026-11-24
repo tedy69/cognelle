@@ -1,0 +1,28 @@
+import { describe, expect, it } from "vitest";
+import { z } from "zod";
+import { AppError, routeError } from "@/server/errors";
+
+describe("HTTP error mapping", () => {
+  it("preserves an intentional bounded public error", async () => {
+    const response = routeError(new AppError("QUOTA_REACHED", "The daily limit has been reached.", 429));
+    expect(response.status).toBe(429);
+    expect(await response.json()).toMatchObject({
+      requestId: expect.any(String),
+      error: { code: "QUOTA_REACHED", message: "The daily limit has been reached." },
+    });
+  });
+
+  it("maps validation failures to a generic invalid request", async () => {
+    const rejected = z.object({ token: z.number() }).safeParse({ token: "private input" });
+    expect(rejected.success).toBe(false);
+    const response = routeError(rejected.error);
+    expect(response.status).toBe(400);
+    expect(await response.text()).not.toContain("private input");
+  });
+
+  it("omits sensitive exception details from unexpected failures", async () => {
+    const response = routeError(new Error("private exception details"));
+    expect(response.status).toBe(500);
+    expect(await response.text()).not.toContain("private exception details");
+  });
+});

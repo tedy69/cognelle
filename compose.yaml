@@ -1,0 +1,128 @@
+name: ${COMPOSE_PROJECT_NAME:-cognelle}
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-environment: &environment
+  DATABASE_URL: postgresql://${POSTGRES_USER:-cognelle}:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB:-cognelle}
+  BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?Set BETTER_AUTH_SECRET}
+  BETTER_AUTH_URL: ${BETTER_AUTH_URL:-https://cognelle.tedyfazrin.com}
+  PUBLIC_APP_URL: ${PUBLIC_APP_URL:-https://cognelle.tedyfazrin.com}
+  GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
+  RAG_PROVIDER: ${RAG_PROVIDER:-gemini}
+  RAG_CHAT_MODEL: ${RAG_CHAT_MODEL:-gemini-3.1-flash-lite}
+  RAG_EMBEDDING_MODEL: ${RAG_EMBEDDING_MODEL:-gemini-embedding-001}
+  RAG_EMBEDDING_DIMENSIONS: ${RAG_EMBEDDING_DIMENSIONS:-768}
+  COGNELLE_ALLOW_TEST_PROVIDER: ${COGNELLE_ALLOW_TEST_PROVIDER:-false}
+  UPLOAD_ROOT: /data/uploads
+  MAX_UPLOAD_BYTES: ${MAX_UPLOAD_BYTES:-4194304}
+  MAX_PDF_PAGES: ${MAX_PDF_PAGES:-50}
+  MAX_DOCUMENTS_PER_WORKSPACE: ${MAX_DOCUMENTS_PER_WORKSPACE:-10}
+  DAILY_MESSAGE_LIMIT: ${DAILY_MESSAGE_LIMIT:-20}
+  DAILY_EMBEDDING_LIMIT: ${DAILY_EMBEDDING_LIMIT:-1000}
+  WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-1}
+
+x-operations: &operations
+  image: ${COMPOSE_PROJECT_NAME:-cognelle}-operations:local
+  build:
+    context: .
+    target: operations
+  environment: *environment
+  volumes: [uploads:/data/uploads]
+  networks: [private, egress]
+  logging: *logging
+  init: true
+  security_opt: [no-new-privileges:true]
+
+services:
+  db:
+    image: pgvector/pgvector:0.8.7-pg17-trixie@sha256:89947206f52eac3a9df9b663df7e76987cbdc623be6576b3a524953d568700d7
+    environment:
+      POSTGRES_USER: cognelle_admin
+      POSTGRES_PASSWORD: ${POSTGRES_ADMIN_PASSWORD:?Set POSTGRES_ADMIN_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-cognelle}
+      COGNELLE_DB_USER: ${POSTGRES_USER:-cognelle}
+      COGNELLE_DB_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - postgres:/var/lib/postgresql/data
+      - ./infra/postgres/10-cognelle.sh:/docker-entrypoint-initdb.d/10-cognelle.sh:ro
+    networks: [private]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD-SHELL, 'pg_isready -U cognelle_admin -d "$$POSTGRES_DB"']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  migrate:
+    <<: *operations
+    command: [node, --import, tsx, scripts/migrate.ts]
+    depends_on:
+      db: { condition: service_healthy }
+
+  worker:
+    <<: *operations
+    command: [node, --import, tsx, src/worker/index.ts]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+    stop_grace_period: 40s
+    mem_limit: 768m
+
+  app:
+    image: ${COMPOSE_PROJECT_NAME:-cognelle}-app:local
+    build:
+      context: .
+      target: web
+      args:
+        NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-Cognelle}
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://cognelle.tedyfazrin.com}
+    init: true
+    environment: *environment
+    ports:
+      - "127.0.0.1:${COGNELLE_PORT:-3185}:3000"
+    volumes: [uploads:/data/uploads]
+    networks: [private, egress]
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+    restart: unless-stopped
+    mem_limit: 768m
+    security_opt: [no-new-privileges:true]
+    healthcheck:
+      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/api/ready',{signal:AbortSignal.timeout(3000)}).then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 10s
+      retries: 5
+    logging: *logging
+
+  caddy:
+    image: caddy:2.11.7@sha256:36c24ad91a7ff7bc4c87fe22bfa8df3c4b18da0773d73fc12ee2c52b98c0bb7e
+    profiles: [caddy]
+    environment:
+      COGNELLE_DOMAIN: ${COGNELLE_DOMAIN:-cognelle.tedyfazrin.com}
+      COGNELLE_REQUEST_LIMIT: ${COGNELLE_REQUEST_LIMIT:-5MB}
+    ports: ["80:80", "443:443"]
+    volumes:
+      - ./infra/Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [egress]
+    depends_on:
+      app: { condition: service_healthy }
+    restart: unless-stopped
+    logging: *logging
+
+networks:
+  private: { internal: true }
+  egress: {}
+
+volumes:
+  postgres:
+  uploads:
+  caddy-data:
+  caddy-config:

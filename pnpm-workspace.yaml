@@ -1,0 +1,13 @@
+allowBuilds:
+  sharp: true
+  unrs-resolver: true
+  esbuild: true
+minimumReleaseAgeExclude:
+  - '@ai-sdk/gateway@4.0.154'
+  - '@ai-sdk/google@4.0.125'
+  - '@ai-sdk/mcp@2.0.104'
+  - '@ai-sdk/react@4.0.186'
+  - ai@7.0.181
+
+overrides:
+  '@esbuild-kit/core-utils>esbuild': 0.25.12

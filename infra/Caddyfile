@@ -1,0 +1,15 @@
+{$COGNELLE_DOMAIN} {
+  request_body {
+    max_size {$COGNELLE_REQUEST_LIMIT:5MB}
+  }
+
+  @chat path /api/chat
+  handle @chat {
+    reverse_proxy app:3000 {
+      flush_interval -1
+    }
+  }
+  handle {
+    reverse_proxy app:3000
+  }
+}
