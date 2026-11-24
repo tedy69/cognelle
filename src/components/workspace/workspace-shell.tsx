@@ -6,7 +6,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CS
 import { ChevronRight, PanelLeft, PanelRightClose, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { ChatView, type FirstQuestion } from "@/components/chat/chat-view";
+import { ChatView, type DraftQuestion, type FirstQuestion } from "@/components/chat/chat-view";
 import { LibraryView, UploadDialog } from "@/components/documents/library-view";
 import { SourceInspector } from "@/components/documents/source-inspector";
 import { json, errorText, request } from "./client-api";
@@ -177,11 +177,13 @@ export function WorkspaceShell({
     else router.push(`${base}/chat`);
   }, [base, router, section]);
 
-  const startQuestion = useCallback(async (input: Omit<FirstQuestion, "conversationId">) => {
+  const startQuestion = useCallback(async ({ text, mode, documentIds }: DraftQuestion) => {
     const initialUrl = location.href;
-    const { conversation } = await request<{ conversation: ConversationItem }>(api("/api/conversations"), json("POST", {}));
+    const { conversation } = await request<{ conversation: ConversationItem }>(
+      api("/api/conversations"), json("POST", { mode, documentIds }),
+    );
     if (location.href === initialUrl) {
-      setFirstQuestion({ ...input, conversationId: conversation.id });
+      setFirstQuestion({ text, conversationId: conversation.id });
       updateQuery({ conversation: conversation.id, document: null, page: null }, "replace");
     }
     void reloadConversations();

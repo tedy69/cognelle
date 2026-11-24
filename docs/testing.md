@@ -22,17 +22,19 @@ The integration tests use the deterministic provider and a temporary private upl
 
 ## Browser journeys
 
-Use a separate local app and worker with `RAG_PROVIDER=test` and `COGNELLE_ALLOW_TEST_PROVIDER=true`. Set `DAILY_MESSAGE_LIMIT=6` for the test instance. Provision two fresh disposable accounts via `pnpm user:create` and pass their credentials through these environment variables.
+Use a separate local app and worker with `RAG_PROVIDER=test` and `COGNELLE_ALLOW_TEST_PROVIDER=true`. Set `DAILY_MESSAGE_LIMIT=7` for the test instance. Provision two fresh disposable accounts via `pnpm user:create` and pass their credentials through these environment variables.
 
 - `COGNELLE_E2E_URL` points to the running app.
-- `COGNELLE_E2E_EMAIL` and `COGNELLE_E2E_PASSWORD` identify the first account.
-- `COGNELLE_E2E_QUOTA_EMAIL` and `COGNELLE_E2E_QUOTA_PASSWORD` identify the second account. The quota journey uses its full daily allowance. Use a fresh quota account on subsequent runs.
+- `COGNELLE_E2E_EMAIL` and `COGNELLE_E2E_PASSWORD` identify the first account. The mode journey starts with an empty Library and uses six messages, and the PDF journey uses one.
+- `COGNELLE_E2E_QUOTA_EMAIL` and `COGNELLE_E2E_QUOTA_PASSWORD` identify the second account. The quota journey uses its full daily allowance.
+
+Provision fresh accounts before each full run. The suite removes its fixture conversations and documents and retains usage accounting.
 
 ```sh
 pnpm exec playwright install chromium
 COGNELLE_SCREENSHOTS=1 pnpm test:e2e
 ```
 
-The screenshot switch captures browser evidence under `artifacts/screenshots/`. The suite uses synthetic PDF and text content and cleans up its fixture documents and conversations.
+The screenshot switch captures browser evidence under `artifacts/screenshots/`. Chromium exercises the source inspector with a synthetic PDF at 1440, 1280, 1024, 768, 390, and 320 CSS pixels, along with light and dark mode and selected control contrast.
 
-The November 24, 2026 local run passed 22 unit tests, seven PostgreSQL integration tests, and five Chromium browser journeys. The browser run captured the source inspector with an actual PDF at 1440, 1280, 1024, 768, 390, and 320 CSS pixels, exercised light and dark mode, and measured text contrast in the new chat and source scope controls. Physical mobile keyboard and screen reader testing remain open.
+The mode journey starts in Auto with an empty Library and verifies a streamed general answer. It then checks General with indexed documents and conversational history, grounded and fallback answers in scoped Auto, an unrelated Auto question, and a Knowledge abstention. It checks exact source selection, persistent mode and scope, answer labels after reload, and unchanged embedding usage on the general and no-source paths. Physical mobile keyboard and screen reader testing remain open.

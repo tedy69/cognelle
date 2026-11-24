@@ -1,7 +1,7 @@
 import { mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { expect, type Locator, type Page } from "@playwright/test";
-import type { ConversationItem, DocumentItem } from "@/lib/contracts";
+import type { CognelleMessage, ConversationItem, DocumentItem, WorkspaceSettings } from "@/lib/contracts";
 
 export const screenshotMode = process.env.COGNELLE_SCREENSHOTS === "1";
 const screenshots = join(process.cwd(), "artifacts", "screenshots");
@@ -32,8 +32,23 @@ export function pathFor(path: string, workspaceId: string) {
   return `${path}?workspaceId=${encodeURIComponent(workspaceId)}`;
 }
 
-export async function createConversation(page: Page, workspaceId: string, title: string) {
-  const response = await page.request.post(pathFor("/api/conversations", workspaceId), { data: { title } });
+export async function getConversation(page: Page, workspaceId: string, conversationId: string) {
+  const response = await page.request.get(pathFor(`/api/conversations/${conversationId}`, workspaceId));
+  expect(response.ok()).toBe(true);
+  return response.json() as Promise<{ conversation: ConversationItem; messages: CognelleMessage[] }>;
+}
+
+export async function getWorkspaceSettings(page: Page, workspaceId: string) {
+  const response = await page.request.get(pathFor("/api/workspace", workspaceId));
+  expect(response.ok()).toBe(true);
+  return response.json() as Promise<WorkspaceSettings>;
+}
+
+export async function createConversation(
+  page: Page, workspaceId: string, title: string,
+  options?: Partial<Pick<ConversationItem, "mode" | "documentIds">>,
+) {
+  const response = await page.request.post(pathFor("/api/conversations", workspaceId), { data: { title, ...options } });
   expect(response.ok()).toBe(true);
   const { conversation }: { conversation: ConversationItem } = await response.json();
   return conversation;

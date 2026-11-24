@@ -2,9 +2,9 @@
 
 **Knowledge, thoughtfully connected.** Your personal intelligence workspace.
 
-Cognelle is a self-hosted AI knowledge workspace that turns documents into searchable, connected intelligence. Import PDFs and text, ask questions with citations, inspect the supporting passage, and compare retrieval strategies in Cognelle Lab.
+Cognelle is a self-hosted AI knowledge workspace for everyday conversations and questions about your documents. Chat with an empty Library, or import PDFs and text to search your material, inspect cited passages, and compare retrieval strategies in Cognelle Lab.
 
-- **Cognelle Ask** streams answers grounded in selected documents and saves conversation history.
+- **Cognelle Ask** saves conversation history, chat mode, and source selection. Use **Auto** to route each question, **General** for ordinary chat without searching the Library, or **Knowledge** to require cited evidence from your sources.
 - **Library and Collections** manage PDF, UTF-8 TXT, and Markdown files, indexing status, and document groups.
 - **Sources** opens the cited PDF page or text passage alongside the answer.
 - **Cognelle Lab** surfaces exact vector and keyword rankings, reciprocal rank fusion, and context estimates.
@@ -37,6 +37,6 @@ docker compose --env-file .env.example config --quiet
 
 Database integration, browser, evaluation, and optional Gemini checks need environment-specific fixtures. See [test setup](docs/testing.md), the [verification report](docs/verification.md), and the [retrieval evaluation](docs/evaluation.md).
 
-Gemini receives document text for embedding and the retrieved passages and recent questions for answer generation. Confirm the handling terms for your account before importing sensitive material. The deterministic test provider is intended for reproducible tests.
+Gemini receives questions and bounded conversation context for answer generation. Document indexing sends extracted passages for embedding. Knowledge and source-aware Auto turns can send retrieval queries and selected passages. Confirm the handling terms for your account before importing sensitive material. The deterministic test provider is intended for reproducible tests.
 
 Cognelle is MIT-licensed. See [LICENSE](LICENSE).

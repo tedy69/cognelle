@@ -9,20 +9,33 @@ import {
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { ScopePicker, readyDocumentIds } from "@/components/workspace/scope-picker";
-import { errorText, request, RequestError } from "@/components/workspace/client-api";
+import { errorText, json, request, RequestError } from "@/components/workspace/client-api";
 import { useRemote } from "@/components/workspace/use-remote";
-import type { Citation, CognelleMessage, ConversationItem, DocumentItem } from "@/lib/contracts";
+import { IntelligenceModePicker } from "./intelligence-mode-picker";
+import type { AnswerKind, Citation, CognelleMessage, ConversationItem, ConversationPreferences, DocumentItem } from "@/lib/contracts";
 
 const noSources: Citation[] = [];
 const noMessages: CognelleMessage[] = [];
-const examples = [
+const generalExamples = [
+  "Explain a concept in plain language.",
+  "Help me outline a short project update.",
+  "What should I consider when comparing two options?",
+];
+const knowledgeExamples = [
   "Summarize the main points in my sources.",
-  "What conclusions are supported by the documents?",
+  "What conclusions do the documents support?",
   "Which details should I verify in the originals?",
 ];
+const answerLabels: Record<AnswerKind, string> = {
+  general: "General answer",
+  grounded: "Knowledge answer",
+  abstained: "Insufficient evidence",
+};
 
-type SubmitInput = { text: string; documentIds?: string[] };
-export type FirstQuestion = SubmitInput & { conversationId: string };
+export type DraftQuestion = ConversationPreferences & { text: string };
+export type FirstQuestion = { text: string; conversationId: string };
+
+const defaults: ConversationPreferences = { mode: "auto", documentIds: null };
 
 type ChatProps = {
   api: (path: string) => string;
@@ -33,7 +46,7 @@ type ChatProps = {
   onReloadDocuments: () => void;
   selectedChunkId?: string;
   firstQuestion?: FirstQuestion;
-  onFirstQuestion: (input: SubmitInput) => Promise<void>;
+  onFirstQuestion: (input: DraftQuestion) => Promise<void>;
   onConsumeFirstQuestion: () => void;
   onImport: () => void;
   onSource: (citation: Citation) => void;
@@ -52,17 +65,13 @@ export function ChatView(props: ChatProps) {
   if (previous.error) return <div className="chat-loading">
     <p className="form-error" role="alert">{previous.error} <button className="button-text" onClick={() => void previous.reload()}>Try again</button></p>
   </div>;
-  return <ChatSession {...props} initialMessages={previous.data?.messages ?? noMessages} />;
+  return <ChatSession {...props} initialMessages={previous.data?.messages ?? noMessages}
+    initialPreferences={previous.data?.conversation ?? defaults} />;
 }
 
 function getText(message?: CognelleMessage) {
   return message?.parts.flatMap((part) => part.type === "text" ? [part.text] : []).join("\n") ?? "";
 }
-
-const acceptedDocs = (scope: string[] | undefined, documents: DocumentItem[]) => {
-  const ready = readyDocumentIds(documents);
-  return scope?.filter((id) => ready.includes(id));
-};
 
 async function chatFetch(input: Parameters<typeof fetch>[0], init?: Parameters<typeof fetch>[1]) {
   const response = await fetch(input, init);
@@ -77,12 +86,12 @@ async function chatFetch(input: Parameters<typeof fetch>[0], init?: Parameters<t
 }
 
 function ChatSession({
-  api, conversationId, documents, documentsLoading, documentsError, onReloadDocuments, selectedChunkId, firstQuestion, initialMessages,
+  api, conversationId, documents, documentsLoading, documentsError, onReloadDocuments, selectedChunkId, firstQuestion, initialMessages, initialPreferences,
   onFirstQuestion, onConsumeFirstQuestion, onImport, onSource, onConversationChanged,
-}: ChatProps & { initialMessages: CognelleMessage[] }) {
+}: ChatProps & { initialMessages: CognelleMessage[]; initialPreferences: ConversationPreferences }) {
   const [draft, setDraft] = useState("");
-  const [scope, setScope] = useState<string[]>(() => firstQuestion?.documentIds ?? []);
-  const [all, setAll] = useState(() => firstQuestion?.documentIds === undefined);
+  const [preferences, setPreferences] = useState(initialPreferences);
+  const [savingPreferences, setSavingPreferences] = useState(false);
   const [preparing, setPreparing] = useState(false);
   const [syncing, setSyncing] = useState(false);
   const [error, setError] = useState("");
@@ -93,6 +102,7 @@ function ChatSession({
   const composer = useRef<HTMLTextAreaElement>(null);
   const atBottom = useRef(true);
   const submission = useRef(false);
+  const preferenceWrite = useRef(false);
   const startedFirst = useRef(false);
   const syncController = useRef<AbortController | null>(null);
   const attempted = useRef<{ text: string; retry: boolean } | null>(null);
@@ -125,10 +135,11 @@ function ChatSession({
     syncController.current = controller;
     try {
       for (let attempt = 0; attempt < (waitForStop ? 20 : 1); attempt++) {
-        const latest = await request<{ messages: CognelleMessage[] }>(api(`/api/conversations/${conversationId}`), { signal: controller.signal });
+        const latest = await request<{ messages: CognelleMessage[]; conversation: ConversationItem }>(api(`/api/conversations/${conversationId}`), { signal: controller.signal });
         if (controller.signal.aborted) return;
         if (latest.messages.at(-1)?.metadata?.status !== "streaming") {
           setMessages(latest.messages);
+          setPreferences(latest.conversation);
           setLocalStopped(false);
           return latest.messages;
         }
@@ -140,29 +151,29 @@ function ChatSession({
     }
   }, [api, conversationId, setMessages]);
 
-  const send = useCallback(async (input: SubmitInput, retry = false, lastAssistantId?: string) => {
-    if (!conversationId || submission.current) return;
+  const send = useCallback(async (text: string, retry = false, lastAssistantId?: string) => {
+    if (!conversationId || submission.current || preferenceWrite.current) return;
     submission.current = true;
-    attempted.current = { text: input.text, retry };
+    attempted.current = { text, retry };
     currentError.current.transportFailure = false;
     setError("");
     setLocalStopped(false);
     clearError();
-    const body = { ...input, conversationId, requestId: crypto.randomUUID(), ...(retry ? { retry: true } : {}) };
+    const body = { text, conversationId, requestId: crypto.randomUUID(), ...(retry ? { retry: true } : {}) };
 
     try {
       if (retry) await regenerate({ messageId: lastAssistantId, body });
-      else await sendMessage({ text: input.text }, { body });
+      else await sendMessage({ text }, { body });
       setSyncing(true);
       const persisted = await refreshChat(true);
       const lastQuestion = persisted?.findLast((message) => message.role === "user");
-      if (currentError.current.transportFailure && !retry && getText(lastQuestion) !== input.text) {
-        setDraft((previous) => previous || input.text);
+      if (currentError.current.transportFailure && !retry && getText(lastQuestion) !== text) {
+        setDraft((previous) => previous || text);
       }
       onConversationChanged();
     } catch (failure) {
       setError(errorText(failure));
-      if (!retry) setDraft((previous) => previous || input.text);
+      if (!retry) setDraft((previous) => previous || text);
     } finally {
       submission.current = false;
       attempted.current = null;
@@ -175,7 +186,7 @@ function ChatSession({
     const timer = setTimeout(() => {
       startedFirst.current = true;
       onConsumeFirstQuestion();
-      void send(firstQuestion);
+      void send(firstQuestion.text);
     }, 0);
     return () => clearTimeout(timer);
   }, [conversationId, firstQuestion, onConsumeFirstQuestion, send]);
@@ -206,28 +217,54 @@ function ChatSession({
 
   const busy = status === "submitted" || status === "streaming";
   const awaitingOlder = !busy && messages.at(-1)?.metadata?.status === "streaming" && !localStopped;
+  const { mode, documentIds } = preferences;
   const readyIds = readyDocumentIds(documents);
-  const documentIds = acceptedDocs(all ? undefined : scope, documents);
-  const hasSources = documentIds ? documentIds.length > 0 : readyIds.length > 0;
-  const inputDisabled = documentsLoading || !hasSources || busy || syncing || preparing || awaitingOlder;
+  const hasSources = documentIds === null ? readyIds.length > 0 : documentIds.some((id) => readyIds.includes(id));
+  const controlsDisabled = busy || syncing || preparing || awaitingOlder || !!firstQuestion;
+  const inputDisabled = controlsDisabled || savingPreferences;
   const maySend = draft.trim().length > 0 && !inputDisabled;
+  const examples = mode === "knowledge" ? knowledgeExamples : generalExamples;
+
+  async function updatePreferences(change: Partial<ConversationPreferences>) {
+    if (inputDisabled || submission.current || preferenceWrite.current) return;
+    setError("");
+    if (!conversationId) {
+      setPreferences((previous) => ({ ...previous, ...change }));
+      return;
+    }
+    const previous = preferences;
+    preferenceWrite.current = true;
+    setSavingPreferences(true);
+    setPreferences({ ...previous, ...change });
+    try {
+      const { conversation } = await request<{ conversation: ConversationItem }>(
+        api(`/api/conversations/${conversationId}`), json("PATCH", change),
+      );
+      setPreferences(conversation);
+    } catch (failure) {
+      setPreferences(previous);
+      setError(errorText(failure));
+    } finally {
+      preferenceWrite.current = false;
+      setSavingPreferences(false);
+    }
+  }
 
   async function submit(event?: FormEvent<HTMLFormElement>) {
     event?.preventDefault();
-    if (!maySend || submission.current) return;
+    if (!maySend || submission.current || preferenceWrite.current) return;
     const text = draft.trim();
-    const input = { text, documentIds };
     atBottom.current = true;
     setNearBottom(true);
     if (conversationId) {
       setDraft("");
-      await send(input);
+      await send(text);
       return;
     }
     setPreparing(true);
     setError("");
     try {
-      await onFirstQuestion(input);
+      await onFirstQuestion({ text, mode, documentIds });
     } catch (failure) {
       setError(errorText(failure));
       setPreparing(false);
@@ -253,11 +290,8 @@ function ChatSession({
         {messages.length === 0 ? (
           <div className="ask-empty">
             <span className="ask-mark" aria-hidden="true"><Waypoints strokeWidth={1.5} /></span>
-            <h1>Ask your sources</h1>
-            <p>Get answers grounded in your documents, with citations you can open and verify.</p>
-            {readyIds.length === 0 && !documentsLoading && !documentsError && (
-              <Button onClick={onImport} variant="outline" className="ask-import"><Paperclip /> Import a document</Button>
-            )}
+            <h1>Ask Cognelle</h1>
+            <p>Ask a general question or find answers in your documents.</p>
             <div className="prompt-examples" aria-label="Example questions">
               <p>Example questions</p>
               {examples.map((example) => (
@@ -276,16 +310,20 @@ function ChatSession({
               if (message.role === "user") return <article className="message-user" key={message.id} aria-label="Your question"><p>{text}</p></article>;
               if (message.role !== "assistant") return null;
               const sourcesPart = message.parts.find((part) => part.type === "data-sources");
-              const citations = sourcesPart?.data.sources ?? noSources;
+              const kind = message.metadata?.answerKind;
+              const allowCitations = kind === "grounded" || (kind === undefined && message.metadata?.mode === undefined);
+              const citations = allowCitations ? sourcesPart?.data.sources ?? noSources : noSources;
               const messageStatus = last && localStopped ? "stopped" : message.metadata?.status;
               const writing = last && busy && !localStopped;
               const previousQuestion = getText(messages[index - 1]);
+              const progress = kind === "grounded" ? "Preparing an answer with sources…" : "Preparing an answer…";
 
               return (
                 <article key={message.id} className="message-assistant" aria-label="Cognelle answer">
-                  <div className="answer-label"><Waypoints aria-hidden="true" /> Cognelle</div>
-                  {writing && !text && <p className="message-progress" role="status">Finding relevant passages…</p>}
-                  {text && <MessageResponse text={text} citations={citations} streaming={writing} selectedChunkId={selectedChunkId} onSource={onSource} />}
+                  <div className="answer-label"><Waypoints aria-hidden="true" /> {kind ? answerLabels[kind] : "Cognelle"}</div>
+                  {writing && !text && <p className="message-progress" role="status">{progress}</p>}
+                  {text && <MessageResponse text={text} citations={citations} allowCitations={allowCitations}
+                    streaming={writing} selectedChunkId={selectedChunkId} onSource={onSource} />}
                   {!writing && messageStatus === "stopped" && <p className="message-progress" role="status">Answer stopped.</p>}
                   {!writing && messageStatus === "failed" && <p className="message-progress" role="status">This answer did not finish.</p>}
                   {!writing && messageStatus === "streaming" && <p className="message-progress" role="status">Checking answer status…</p>}
@@ -309,14 +347,14 @@ function ChatSession({
                       </Button>}
                       {last && previousQuestion && (
                         <Button variant="ghost" size="icon" aria-label="Retry answer" title="Retry answer"
-                          disabled={inputDisabled} onClick={() => void send({ text: previousQuestion, documentIds }, true, message.id)}><RotateCcw /></Button>
+                          disabled={inputDisabled} onClick={() => void send(previousQuestion, true, message.id)}><RotateCcw /></Button>
                       )}
                     </div>
                   )}
                 </article>
               );
             })}
-            {busy && messages.at(-1)?.role === "user" && <p className="message-progress" role="status">Finding relevant passages…</p>}
+            {busy && messages.at(-1)?.role === "user" && <p className="message-progress" role="status">Preparing an answer…</p>}
           </div>
         )}
       </div>
@@ -329,13 +367,13 @@ function ChatSession({
           </Button>
         )}
         {error && <p className="form-error composer-error" role="alert"><CircleAlert /> {error}</p>}
-        {documentsError && !error && (
+        {mode !== "general" && documentsError && !error && (
           <p className="form-error composer-error" role="alert">
             <CircleAlert /> {documentsError} <button className="button-text" onClick={onReloadDocuments}>Try again</button>
           </p>
         )}
         <form className="composer" onSubmit={(event) => void submit(event)} aria-label="Ask a question">
-          <textarea ref={composer} aria-label="Ask about your sources" placeholder="Ask about your sources…"
+          <textarea ref={composer} aria-label="Ask Cognelle" placeholder="Ask Cognelle…"
             rows={1} value={draft} maxLength={3000} onChange={({ target }) => setDraft(target.value)}
             onKeyDown={(event) => {
               if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.keyCode !== 229) {
@@ -344,11 +382,16 @@ function ChatSession({
               }
             }} />
           <div className="composer-controls">
-            <Button variant="ghost" size="icon" onClick={onImport} aria-label="Attach documents" title="Import documents"><Paperclip /></Button>
-            <ScopePicker documents={documents} value={all ? undefined : scope} disabled={busy || preparing} onChange={(value) => {
-              setAll(value === undefined);
-              if (value) setScope(value);
+            {mode !== "general" && (
+              <Button variant="ghost" size="icon" onClick={onImport} aria-label="Attach documents" title="Import documents"><Paperclip /></Button>
+            )}
+            <IntelligenceModePicker mode={mode} disabled={controlsDisabled} saving={savingPreferences} onChange={(nextMode) => {
+              if (nextMode !== mode) void updatePreferences({ mode: nextMode });
             }} />
+            {mode !== "general" && (
+              <ScopePicker documents={documents} value={documentIds ?? undefined} disabled={controlsDisabled} saving={savingPreferences}
+                onChange={(value) => void updatePreferences({ documentIds: value ?? null })} />
+            )}
             <div className="composer-spacer" />
             {busy ? (
               <Button variant="default" size="icon" onClick={() => {
@@ -361,8 +404,8 @@ function ChatSession({
           </div>
         </form>
         <p className="composer-note metadata" aria-live="polite">
-          {documentsLoading ? "Loading your sources…" : preparing ? "Opening conversation…" : syncing ? "Saving the conversation…" :
-            !hasSources ? "Select a ready document to send a question." : <>
+          {preparing ? "Opening conversation…" : syncing ? "Saving the conversation…" : savingPreferences ? "Saving mode and sources…" :
+            mode === "knowledge" && !documentsLoading && !hasSources ? "Knowledge needs ready sources to support an answer." : <>
               <span className="composer-note-desktop">Enter to send · Shift+Enter for a new line</span>
               <span className="composer-note-mobile">Return to send</span>
             </>}

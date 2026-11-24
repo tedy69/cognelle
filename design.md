@@ -3,7 +3,7 @@
 Status: implementation contract. Product name: Cognelle. Platform: responsive web, macOS-inspired desktop and iOS-inspired mobile. This is an original interface, not an Apple app or pixel-for-pixel clone.
 
 ## 1. Design intent
-A quiet, native-feeling knowledge tool for reading, research and source-grounded conversations. Think macOS Notes/Finder split views, Preview document inspector, Spotlight command search and iOS adaptive sheets. The primary content is the user's documents and answers, not decoration. Use modern Apple-inspired material selectively: translucent navigation over a calm neutral base, solid reading surfaces, precise spacing, compact controls and restrained motion. Web semantics remain native to the browser. Do not imitate traffic-light window controls, system dialogs, Apple logos or proprietary artwork. No gradient-heavy AI dashboards, neon blobs, oversized marketing headings, gratuitous glass cards, generic purple accent, or distracting 3D.
+A quiet, native-feeling workspace for everyday conversations, reading, and source-grounded research. Draw on macOS split views, document inspectors, Spotlight search, and iOS adaptive sheets. Keep the conversation and reading surfaces clear. Use translucent navigation over a neutral base, solid reading surfaces, compact controls, and restrained motion. Keep browser-native semantics and original Cognelle artwork.
 
 ## 2. Visual tokens
 Use semantic CSS variables consumed by Tailwind/shadcn; values below are initial palette to implement and contrast-test. Use `color-scheme` and `data-theme` or class consistently. Persist system/light/dark preference and prevent flash on first paint.
@@ -53,19 +53,19 @@ Desktop (>=1280px): left navigation 248px default (min 216, max 320), central fl
 ```text
 Desktop — 1440px
 ┌──────────────────┬────────────────────────────────────┬────────────────────┐
-│ Workspace     ▾  │ ☰  Conversation title          ⓘ │ Sources  ×│
+│ Workspace     ▾  │ ☰  Conversation title          ⓘ │ Sources           ×│
 │ + New chat       ├────────────────────────────────────┼────────────────────┤
 │ Search     ⌘K    │                                    │ policy.pdf         │
 │                  │      User question                 │ Page 4 of 12       │
 │ Cognelle Ask     │                                    │ ┌────────────────┐ │
-│ Library          │      Assistant answer              │ │ PDF page       │ │
-│ Cognelle Lab    │      Evidence and findings [1]     │ │ highlighted    │ │
-│                  │      Source chips                  │ │ source passage │ │
+│ Library          │      Knowledge answer              │ │ PDF page       │ │
+│ Cognelle Lab     │      Evidence and findings [1]     │ │                │ │
+│                  │      Source chips                  │ │                │ │
 │ Recent chats     │                                    │ └────────────────┘ │
 │ · Conversation   │                                    │ Retrieved excerpt  │
 │ · Conversation   │   ┌────────────────────────────┐   │ Previous / next    │
-│                  │   │ Ask about your sources...   │   │                    │
-│ Settings/Profile │   │ +  3 sources         Send ↑ │   │                    │
+│                  │   │ Ask Cognelle                │   │                    │
+│ Settings/Profile │   │ ⊕  Auto ▾  3 sources Send ↑ │   │                    │
 └──────────────────┴───┴────────────────────────────┴───┴────────────────────┘
 ```
 Tablet (768–1279): sidebar collapsible, inspector overlay/docked only if enough main width. At 768–1023 use navigation drawer or compact sidebar, document inspector as sheet/panel. Phone (<768): single-column, iOS-style top navigation, bottom tabs Chat/Library/Lab/Settings when appropriate, full-height chat detail with back button, composer above keyboard and safe area; citation opens a bottom sheet (expand to full screen). No hidden desktop-only essential functionality. Use `env(safe-area-inset-*)`, dynamic viewport units and test real keyboard behavior; avoid fixed overlapping composer/tab bar. Mobile touch targets min 44x44 CSS px, desktop dense controls 28–36px with adequate spacing. No horizontal body scroll at 320px; code/tables may scroll within bounded containers.
@@ -75,9 +75,13 @@ Tablet (768–1279): sidebar collapsible, inspector overlay/docked only if enoug
 Workspace switcher top (single-workspace flow still clear), prominent New chat button, Search (Cmd/Ctrl+K), Chat, Library, Retrieval Lab, recent conversations with contextual menu, footer profile/settings. Active row subtle blue fill, no large card treatment. Label icons; collapse long names with accessible full text. Toolbar has sidebar toggle, breadcrumb/title, relevant context actions, inspector toggle. Use hover hints for unlabeled desktop controls; no fake traffic lights. Search opens Spotlight-inspired dialog with grouped actual conversation/document matches, keyboard arrows and Enter, Escape returns focus. If global search deferred, label accurately and implement basic name search, not inert UI.
 
 ### Chat
-Empty: small original line icon, `Ask your sources`, one sentence explaining grounded answers, 3 example prompts linked to available documents or clearly labeled examples, source selector and composer. No generic hero gradients. When no ready sources, explain and offer import; disable sending in grounded-only mode. Transcript: user bubble right with subdued neutral fill, assistant response flat on reading surface, citations inline as numbered accessible buttons. No giant assistant avatar repeated. Show source count and document chips below answers; copy, retry, stop controls with accessible labels. Streaming Markdown supports headings, lists, links, code with copy, tables, math only when configured. Use AI Elements/Streamdown, not a second renderer. Do not remount transcript on every token. Scroll to bottom only when user is near bottom; otherwise show jump button. Preserve text selection while streaming.
+The empty state opens with **Ask Cognelle** and “Ask a general question or find answers in your documents.” Show three concise prompts suited to the selected mode. General prompts work with an empty Library. In Knowledge, show the inline hint “Knowledge needs ready sources to support an answer.” Keep send available so the conversation can show an explicit insufficient-evidence response.
 
-Composer: rounded 18px solid surface, thin border, modest shadow, multiline textarea growing to 160px then internal scroll. Bottom row attach/import, source scope trigger, send/stop. Enter sends, Shift+Enter newline, respect IME composition; mobile return behavior clear. Show actual selected sources and disabled/queued docs. Do not expose nonworking model picker. Include rate-limit and insufficient evidence messages close to action; preserve input on failure.
+In the transcript, align user bubbles to the right with a subdued neutral fill and place assistant text on the flat reading surface. Use the saved turn outcome for the compact **General answer**, **Knowledge answer**, or **Insufficient evidence** label. Grounded turns show numbered inline buttons and source chips. Show copy, retry, and stop controls with accessible labels. Use AI Elements and Streamdown to render Markdown headings, lists, links, copyable code, and tables. Enable math when configured. Preserve selection while tokens arrive and follow the bottom only when the user is near it. Otherwise show a jump control.
+
+Use a compact composer with an 18px rounded solid surface, a thin border, and a modest shadow. The first row is the **Ask Cognelle** textarea. It grows to 160px and then scrolls within the control. The lower row has the attachment control, a small **Auto**, **General**, or **Knowledge** menu, the source scope when applicable, and **Send** or **Stop** at the right edge. New conversations start in Auto. General shows the mode menu and send controls. Auto and Knowledge expose all ready sources or an explicit selection, including zero sources. Show the actual selection and indicate unavailable or queued documents where relevant. Restore mode and scope when returning to a conversation. Keep the controls within the composer and usable at 320px.
+
+Enter sends, Shift+Enter adds a line, and composition remains available for IME input. Give mobile users a visible send button. Surface rate limits and failures near the composer and preserve the input on failure.
 
 ### Sources
 Header with filename, close, page indicator, optional download if authorized. PDF rendered at fit-width with zoom, page nav, responsive scroll. On citation click navigate to exact page and show supporting excerpt and chunk metadata. Highlight in PDF only if coordinate mapping actually exists; otherwise highlight excerpt separately, never approximate bounding boxes. TXT/MD preview as plain safe text or sanitized Markdown, locate offsets when valid. Show citation number, source title, excerpt, page and retrieval metadata where meaningful. Deleted source gets explicit unavailable state. Desktop panel can remain open across messages; mobile sheet supports close, drag affordance only if real gesture implemented, accessible focus restoration.
@@ -96,7 +100,8 @@ iOS grouped settings style: account, workspace, appearance (System/Light/Dark), 
 |---|---|
 | Button | default, hover, pressed, focus, disabled, loading (stable width) |
 | Navigation row | default, hover, active, keyboard focus, menu open |
-| Composer | empty, typing, sending, streaming, stopped, failed, quota reached |
+| Composer | empty, typing, mode selection, sending, streaming, stopped, failed, quota reached |
+| Answer | general, grounded, insufficient evidence |
 | Document row | queued, processing, ready, failed, deleting, unavailable |
 | Citation | default, hover, selected, invalid, missing/deleted |
 | Inspector | closed, loading, preview ready, parse failure, unavailable |

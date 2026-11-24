@@ -3,6 +3,7 @@ import {
   text, timestamp, unique, uuid, vector,
 } from "drizzle-orm/pg-core";
 import type { UIMessage } from "ai";
+import { intelligenceModes } from "../../lib/contracts";
 
 const time = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -90,6 +91,8 @@ export const conversations = pgTable("conversations", {
   workspaceId: uuid("workspace_id").notNull(),
   ownerId: uuid("owner_id").notNull(),
   title: text("title").notNull(),
+  mode: text("mode", { enum: intelligenceModes }).notNull().default("auto"),
+  documentIds: uuid("document_ids").array(),
   createdAt: time("created_at").notNull().defaultNow(),
   updatedAt: time("updated_at").notNull().defaultNow(),
 }, (table) => [
@@ -109,6 +112,8 @@ export const messages = pgTable("messages", {
   requestId: uuid("request_id").notNull(),
   status: text("status", { enum: ["generating", "complete", "stopped", "failed"] }).notNull(),
   parts: jsonb("parts").$type<UIMessage["parts"]>().notNull(),
+  mode: text("intelligence_mode", { enum: intelligenceModes }),
+  answerKind: text("answer_kind", { enum: ["general", "grounded", "abstained"] }),
   usage: jsonb("usage"),
   createdAt: time("created_at").notNull().defaultNow(),
 }, (table) => [

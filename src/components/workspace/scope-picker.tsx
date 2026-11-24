@@ -14,11 +14,13 @@ export function ScopePicker({
   value,
   onChange,
   disabled = false,
+  saving = false,
 }: {
   documents: DocumentItem[];
   value: string[] | undefined;
   onChange: (ids: string[] | undefined) => void;
   disabled?: boolean;
+  saving?: boolean;
 }) {
   const ready = readyDocumentIds(documents);
   const selectedCount = value?.filter((id) => ready.includes(id)).length ?? ready.length;
@@ -29,7 +31,7 @@ export function ScopePicker({
   return (
     <Popover.Root>
       <Popover.Trigger asChild>
-        <Button variant="ghost" disabled={disabled} className="scope-trigger" aria-label={`Source scope: ${label}`}>
+        <Button variant="ghost" disabled={disabled} className="scope-trigger" title={`Source scope: ${label}`} aria-label={`Source scope: ${label}`}>
           <BookOpen /> <span>{label}</span> <ChevronDown className="scope-chevron" />
         </Button>
       </Popover.Trigger>
@@ -39,6 +41,7 @@ export function ScopePicker({
           <label className="scope-option">
             <input
               type="checkbox"
+              disabled={saving}
               checked={value === undefined}
               onChange={({ target }) => onChange(target.checked ? undefined : [])}
             /> Use all ready documents
@@ -50,11 +53,11 @@ export function ScopePicker({
                 const checked = isReady && (value === undefined || value.includes(document.id));
                 return (
                   <li key={document.id}>
-                    <label className="scope-option" aria-disabled={!isReady}>
+                    <label className="scope-option" aria-disabled={!isReady || saving}>
                       <input
                         type="checkbox"
                         checked={checked}
-                        disabled={!isReady}
+                        disabled={!isReady || saving}
                         onChange={({ target }) => {
                           const ids = new Set(value ?? ready);
                           if (target.checked) ids.add(document.id);
@@ -70,7 +73,7 @@ export function ScopePicker({
               })}
             </ul>
           )}
-          {!documents.length && <p className="metadata scope-option">Import a document to select it here.</p>}
+          {!documents.length && <p className="metadata scope-option">Ready documents will appear here.</p>}
         </Popover.Content>
       </Popover.Portal>
     </Popover.Root>

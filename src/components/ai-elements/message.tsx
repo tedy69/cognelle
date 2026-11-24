@@ -34,7 +34,8 @@ function remarkCitations() {
   };
 }
 
-const remarkPlugins = [...Object.values(defaultRemarkPlugins), remarkCitations];
+const plainMarkdownPlugins = Object.values(defaultRemarkPlugins);
+const remarkPlugins = [...plainMarkdownPlugins, remarkCitations];
 const controls = { code: { copy: true, download: false }, table: { copy: true, download: false } };
 const urlTransform: StreamdownProps["urlTransform"] = (url, key) => {
   if (key !== "href") return "";
@@ -43,10 +44,11 @@ const urlTransform: StreamdownProps["urlTransform"] = (url, key) => {
 };
 
 export const MessageResponse = memo(function MessageResponse({
-  text, citations, streaming, selectedChunkId, onSource,
+  text, citations, allowCitations, streaming, selectedChunkId, onSource,
 }: {
   text: string;
   citations: Citation[];
+  allowCitations: boolean;
   streaming: boolean;
   selectedChunkId?: string;
   onSource: (citation: Citation) => void;
@@ -55,6 +57,7 @@ export const MessageResponse = memo(function MessageResponse({
     a: ({ href, children }) => {
       const marker = href?.match(/^#(?:user-content-)?cognelle-citation-(\d{1,4})$/);
       if (marker) {
+        if (!allowCitations) return <span>{children}</span>;
         const number = Number(marker[1]);
         const citation = citations.find((entry) => entry.number === number);
         if (!citation) return <span className="citation-invalid" title="Unverified source" aria-label={`Unverified source ${number}`}>{children}</span>;
@@ -72,9 +75,9 @@ export const MessageResponse = memo(function MessageResponse({
       return <a href={href} rel="noreferrer noopener" target={href.startsWith("#") ? undefined : "_blank"}>{children}</a>;
     },
     img: ({ alt }) => alt ? <span className="metadata">{alt}</span> : null,
-  }), [citations, onSource, selectedChunkId]);
+  }), [allowCitations, citations, onSource, selectedChunkId]);
 
   return <Streamdown className="response-markdown" components={components} skipHtml
     isAnimating={streaming} mode="streaming" parseIncompleteMarkdown={streaming}
-    remarkPlugins={remarkPlugins} urlTransform={urlTransform} controls={controls}>{text}</Streamdown>;
+    remarkPlugins={allowCitations ? remarkPlugins : plainMarkdownPlugins} urlTransform={urlTransform} controls={controls}>{text}</Streamdown>;
 });

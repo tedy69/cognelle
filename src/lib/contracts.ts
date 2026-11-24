@@ -16,7 +16,13 @@ export type DocumentItem = {
   progress?: number | null;
 };
 
-export type ConversationItem = {
+export const intelligenceModes = ["auto", "general", "knowledge"] as const;
+export type IntelligenceMode = (typeof intelligenceModes)[number];
+export type AnswerKind = "general" | "grounded" | "abstained";
+
+export type ConversationPreferences = { mode: IntelligenceMode; documentIds: string[] | null };
+
+export type ConversationItem = ConversationPreferences & {
   id: string;
   title: string;
   createdAt: string;
@@ -40,7 +46,11 @@ export type Citation = {
 };
 
 export type MessageStatus = "streaming" | "complete" | "stopped" | "failed";
-export type CognelleMessage = UIMessage<{ status?: MessageStatus }, { sources: { sources: Citation[] } }>;
+export type CognelleMessage = UIMessage<{
+  status?: MessageStatus;
+  mode?: IntelligenceMode;
+  answerKind?: AnswerKind;
+}, { sources: { sources: Citation[] } }>;
 
 export type Strategy = "semantic" | "keyword" | "hybrid";
 export type RetrievalRequest = {

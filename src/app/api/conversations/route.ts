@@ -1,8 +1,8 @@
 import { z } from "zod";
 import { createConversation, listConversations } from "@/server/conversations";
-import { api, json, readJson, workspaceAccess } from "@/server/http/request";
+import { api, conversationSettings, json, readJson, workspaceAccess } from "@/server/http/request";
 
-const createInput = z.object({ title: z.string().trim().min(1).max(120).optional() }).strict();
+const createInput = z.object({ title: z.string().trim().min(1).max(120).optional(), ...conversationSettings }).strict();
 
 export const GET = api(async (request) => {
   const { workspace, user } = await workspaceAccess(request);
@@ -11,6 +11,6 @@ export const GET = api(async (request) => {
 
 export const POST = api(async (request) => {
   const { workspace, user } = await workspaceAccess(request);
-  const { title } = createInput.parse(await readJson(request, true));
-  return json({ conversation: await createConversation(workspace.id, user.id, title) }, 201);
+  const { title, ...preferences } = createInput.parse(await readJson(request, true));
+  return json({ conversation: await createConversation(workspace.id, user.id, title, preferences) }, 201);
 });

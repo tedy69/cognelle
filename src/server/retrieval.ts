@@ -1,3 +1,4 @@
+import type { Pool, PoolClient } from "pg";
 import { embedQuery, embeddingProfile } from "./ai";
 import { getPool } from "./db";
 import { AppError, missing } from "./errors";
@@ -32,6 +33,7 @@ export type RetrievalOptions = {
   contextBudget?: number;
   minSimilarity?: number;
   signal?: AbortSignal;
+  scopePolicy?: "available";
 };
 export type RetrievalResult = {
   strategy: RetrievalStrategy;
@@ -86,11 +88,13 @@ export function selectContext(ranked: RetrievalChunk[], topK = 5, contextBudget 
   return { chunks: selected, tokenEstimate };
 }
 
-export async function validateDocumentScope(workspaceId: string, ids?: readonly string[]) {
-  if (ids === undefined) return null;
+export async function validateDocumentScope(
+  workspaceId: string, ids?: readonly string[] | null, db: Pool | PoolClient = getPool(),
+) {
+  if (ids == null) return null;
   const unique = [...new Set(ids)];
   if (unique.length === 0) return unique;
-  const { rows } = await getPool().query<{ status: string }>(`
+  const { rows } = await db.query<{ status: string }>(`
     SELECT status FROM documents WHERE workspace_id=$1 AND id=ANY($2::uuid[])
   `, [workspaceId, unique]);
   if (rows.length !== unique.length) throw missing("Selected source");
@@ -111,13 +115,36 @@ const eligible = `
     AND d.status='ready' AND d.active_version=c.version
 `;
 
+export async function hasKnowledgeMatch(
+  workspaceId: string, documentIds: string[] | null, terms: string[], identifiers: string[],
+) {
+  if (!terms.length || (terms.length < 2 && !identifiers.length) || documentIds?.length === 0) return false;
+  const query = terms.map((term) => `"${term}"`).join(" OR ");
+  const result = await getPool().query(`
+    SELECT 1 ${eligible}
+      AND c.search_vector @@ websearch_to_tsquery('simple', $3)
+      AND (
+        EXISTS (
+          SELECT 1 FROM unnest($5::text[]) AS id(value)
+          WHERE c.search_vector @@ phraseto_tsquery('simple', id.value)
+        )
+        OR (
+          SELECT count(*) FROM unnest($4::text[]) AS term(value)
+          WHERE c.search_vector @@ phraseto_tsquery('simple', term.value)
+        ) >= 2
+      )
+    LIMIT 1
+  `, [workspaceId, documentIds, query, terms, identifiers]);
+  return Boolean(result.rowCount);
+}
+
 export async function retrieve(options: RetrievalOptions): Promise<RetrievalResult> {
   const {
     workspaceId, query, documentIds, strategy = "hybrid", topK = 5, candidateCount = 20,
-    rrfK = 60, contextBudget = 3000, minSimilarity, signal,
+    rrfK = 60, contextBudget = 3000, minSimilarity, signal, scopePolicy,
   } = options;
   const start = performance.now();
-  const scope = await validateDocumentScope(workspaceId, documentIds);
+  const scope = scopePolicy === "available" ? documentIds ?? null : await validateDocumentScope(workspaceId, documentIds);
   const pool = getPool();
   let semanticMs = 0;
   let keywordMs = 0;

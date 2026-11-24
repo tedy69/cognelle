@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import type { DocumentItem, RetrievalResult, WorkspaceSettings } from "@/lib/contracts";
+import type { CognelleMessage, DocumentItem, RetrievalResult } from "@/lib/contracts";
 import { makeFixturePdf } from "../fixtures/pdf";
-import { clearFixtureData, createConversation, expectTextContrast, importDocument, pathFor, screenshot, screenshotMode, signIn } from "./fixtures";
+import { clearFixtureData, createConversation, expectTextContrast, getConversation, getWorkspaceSettings, importDocument, pathFor, screenshot, screenshotMode, signIn } from "./fixtures";
 
 const prefix = "Cognelle fixture ";
 const pdfName = `${prefix}reading.pdf`;
@@ -10,7 +10,42 @@ const heading = /cognelle ask/i;
 const quotaCredentials = process.env.COGNELLE_E2E_QUOTA_EMAIL && process.env.COGNELLE_E2E_QUOTA_PASSWORD
   ? { email: process.env.COGNELLE_E2E_QUOTA_EMAIL, password: process.env.COGNELLE_E2E_QUOTA_PASSWORD }
   : undefined;
-const composer = (page: Page) => page.getByRole("textbox", { name: "Ask about your sources" });
+const composer = (page: Page) => page.getByRole("textbox", { name: "Ask Cognelle" });
+const modePicker = (page: Page) => page.getByRole("button", { name: /^Intelligence mode:/i });
+const sourceScope = (page: Page) => page.getByRole("button", { name: /^Source scope:/i });
+const assistantAnswers = (page: Page) => page.getByRole("article", { name: "Cognelle answer" });
+
+async function changeMode(page: Page, label: "Auto" | "General" | "Knowledge") {
+  await modePicker(page).click();
+  await page.getByRole("menuitemradio", { name: label, exact: true }).click();
+  await expect(modePicker(page)).toHaveAccessibleName(`Intelligence mode: ${label}`);
+}
+
+function recordedAnswers(messages: CognelleMessage[]) {
+  return messages.filter(({ role }) => role === "assistant");
+}
+
+async function expectAnswer(
+  page: Page, workspaceId: string, conversationId: string,
+  number: number, answerKind: "general" | "grounded" | "abstained",
+) {
+  await expect.poll(async () => {
+    const { messages } = await getConversation(page, workspaceId, conversationId);
+    const answer = recordedAnswers(messages)[number - 1];
+    return answer?.metadata;
+  }).toMatchObject({ status: "complete", answerKind });
+  const label = { general: "General answer", grounded: "Knowledge answer", abstained: "Insufficient evidence" }[answerKind];
+  const article = assistantAnswers(page).nth(number - 1);
+  await expect(article.getByText(label, { exact: true })).toBeVisible();
+  if (answerKind !== "grounded") {
+    await expect(article.getByRole("button", { name: /^Source \d+:/ })).toHaveCount(0);
+    const { messages } = await getConversation(page, workspaceId, conversationId);
+    const sources = recordedAnswers(messages)[number - 1]?.parts.flatMap((part) =>
+      part.type === "data-sources" ? part.data.sources : []);
+    expect(sources).toEqual([]);
+  }
+  return article;
+}
 
 async function expectPdfPage(page: Page) {
   const canvas = page.locator(".react-pdf__Page__canvas");
@@ -35,13 +70,122 @@ test("rejects anonymous document access and opens the sign-in screen", async ({ 
   await screenshot(page, "login");
 });
 
+test("uses Auto, General and Knowledge with persistent modes and source scopes", async ({ page }) => {
+  const workspaceId = await signIn(page);
+  await clearFixtureData(page, workspaceId, prefix);
+  const documentList = await page.request.get(pathFor("/api/documents", workspaceId));
+  expect(await documentList.json()).toMatchObject({ documents: [] });
+  await expect(page.getByRole("heading", { name: "Ask Cognelle", exact: true })).toBeVisible();
+  await expect(modePicker(page)).toHaveAccessibleName("Intelligence mode: Auto");
+  await expectTextContrast(page.getByRole("button", { name: "New chat", exact: true }).first());
+  await expectTextContrast(modePicker(page));
+  await screenshot(page, "ask-auto-empty");
+  if (screenshotMode) {
+    await page.setViewportSize({ width: 320, height: 720 });
+    await modePicker(page).click();
+    const menu = page.getByRole("menu");
+    await expect(menu.getByRole("menuitemradio")).toHaveCount(3);
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    await screenshot(page, "ask-mode-menu-320");
+    await page.keyboard.press("Escape");
+    await page.setViewportSize({ width: 1440, height: 900 });
+  }
+
+  let conversationId: string | null = null;
+  try {
+    const initialUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
+    await submit(page, "Count to three using digits.");
+    await expect(page).toHaveURL(/conversation=[0-9a-f-]+/);
+    conversationId = new URL(page.url()).searchParams.get("conversation");
+    if (!conversationId) throw new Error("Expected a conversation for the first question.");
+    const activeId = conversationId;
+    await expectAnswer(page, workspaceId, activeId, 1, "general");
+    expect((await getWorkspaceSettings(page, workspaceId)).usage).toMatchObject({
+      embeddingsUsed: initialUsage.embeddingsUsed, messagesUsed: initialUsage.messagesUsed + 1,
+    });
+    expect((await getConversation(page, workspaceId, activeId)).conversation)
+      .toMatchObject({ mode: "auto", documentIds: null });
+    await screenshot(page, "chat-auto-general-answer");
+
+    const selected = await importDocument(
+      page, workspaceId, `${prefix}Kestrel maintenance.txt`,
+      Buffer.from("KESTREL-81 antenna maintenance window begins at 03:15 UTC."), "text/plain",
+    );
+    const excluded = await importDocument(
+      page, workspaceId, `${prefix}archived maintenance.txt`,
+      Buffer.from("In the archived KESTREL-81 antenna maintenance plan the window begins at 09:40 UTC."), "text/plain",
+    );
+    await page.reload();
+    await changeMode(page, "General");
+    await expect(sourceScope(page)).toHaveCount(0);
+    await expect(page.getByRole("button", { name: "Attach documents" })).toHaveCount(0);
+    const indexedUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
+    await submit(page, "What did I ask before? Use my Library to explain the KESTREL-81 antenna maintenance window.");
+    const general = await expectAnswer(page, workspaceId, activeId, 2, "general");
+    await expect(general).toContainText("You mentioned: Count to three using digits.");
+    await expect(general).not.toContainText(/03:15|09:40/);
+    expect((await getWorkspaceSettings(page, workspaceId)).usage).toMatchObject({
+      embeddingsUsed: indexedUsage.embeddingsUsed, messagesUsed: indexedUsage.messagesUsed + 1,
+    });
+
+    await changeMode(page, "Auto");
+    await sourceScope(page).click();
+    await page.getByRole("checkbox", { name: excluded.name, exact: true }).uncheck();
+    await page.keyboard.press("Escape");
+    await expect(sourceScope(page)).toHaveAccessibleName("Source scope: 1 source");
+    await expect.poll(async () => (await getConversation(page, workspaceId, activeId)).conversation)
+      .toMatchObject({ mode: "auto", documentIds: [selected.id] });
+    await page.reload();
+    await expect(sourceScope(page)).toHaveAccessibleName("Source scope: 1 source");
+    await submit(page, "What is the KESTREL-81 antenna maintenance window?");
+    const grounded = await expectAnswer(page, workspaceId, activeId, 3, "grounded");
+    await expect(grounded.getByRole("button", { name: /^Source 1: Cognelle fixture Kestrel maintenance\.txt$/i })).toBeVisible();
+    await expect(grounded).not.toContainText(/09:40|archived maintenance/i);
+
+    const groundedUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
+    await submit(page, "What is the KESTREL-81 antenna maintenance window? [fixture:unsupported]");
+    await expectAnswer(page, workspaceId, activeId, 4, "general");
+    const fallbackUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
+    expect(fallbackUsage).toMatchObject({
+      embeddingsUsed: groundedUsage.embeddingsUsed + 1, messagesUsed: groundedUsage.messagesUsed + 1,
+    });
+
+    await sourceScope(page).click();
+    await page.getByRole("checkbox", { name: "Use all ready documents" }).check();
+    await page.keyboard.press("Escape");
+    await expect(sourceScope(page)).toHaveAccessibleName(/Source scope: All sources/);
+    await submit(page, "How do I boil an egg?");
+    await expectAnswer(page, workspaceId, activeId, 5, "general");
+    expect((await getWorkspaceSettings(page, workspaceId)).usage.embeddingsUsed).toBe(fallbackUsage.embeddingsUsed);
+
+    await changeMode(page, "Knowledge");
+    await sourceScope(page).click();
+    await page.getByRole("checkbox", { name: "Use all ready documents" }).uncheck();
+    await page.keyboard.press("Escape");
+    await expect(sourceScope(page)).toHaveAccessibleName("Source scope: 0 sources");
+    await submit(page, "What is the KESTREL-81 antenna maintenance window?");
+    await expectAnswer(page, workspaceId, activeId, 6, "abstained");
+    expect((await getWorkspaceSettings(page, workspaceId)).usage.embeddingsUsed).toBe(fallbackUsage.embeddingsUsed);
+    await page.reload();
+    await expect(modePicker(page)).toHaveAccessibleName("Intelligence mode: Knowledge");
+    await expect(sourceScope(page)).toHaveAccessibleName("Source scope: 0 sources");
+    const { conversation, messages } = await getConversation(page, workspaceId, activeId);
+    expect(conversation).toMatchObject({ mode: "knowledge", documentIds: [] });
+    expect(recordedAnswers(messages).map(({ metadata }) => [metadata?.mode, metadata?.answerKind])).toEqual([
+      ["auto", "general"], ["general", "general"], ["auto", "grounded"], ["auto", "general"],
+      ["auto", "general"], ["knowledge", "abstained"],
+    ]);
+    await screenshot(page, "chat-knowledge-abstention");
+  } finally {
+    if (conversationId) await page.request.delete(pathFor(`/api/conversations/${conversationId}`, workspaceId));
+    await clearFixtureData(page, workspaceId, prefix);
+  }
+});
+
 test("imports a two-page PDF, streams grounded chat and opens its exact citation page", async ({ page }) => {
   const workspaceId = await signIn(page);
   await clearFixtureData(page, workspaceId, prefix);
-  await expect(page.getByRole("heading", { name: /ask your sources/i })).toBeVisible();
-  await expectTextContrast(page.getByRole("button", { name: "New chat", exact: true }).first());
-  await expectTextContrast(page.getByRole("button", { name: /source scope/i }));
-  await screenshot(page, "ask-empty-desktop");
+  await expect(page.getByRole("heading", { name: "Ask Cognelle", exact: true })).toBeVisible();
   const content = makeFixturePdf([
     "The North star route begins at the lighthouse.",
     "COGNELLE-P2 glacier beacon interval: seventeen minutes.",
@@ -60,6 +204,7 @@ test("imports a two-page PDF, streams grounded chat and opens its exact citation
     await screenshot(page, "library-desktop");
 
     await page.getByRole("link", { name: heading }).first().click();
+    await changeMode(page, "Knowledge");
     const question = "COGNELLE-P2 glacier beacon interval";
     await submit(page, question);
     await expect(page).toHaveURL(/conversation=[0-9a-f-]+/);
@@ -190,6 +335,10 @@ test("enforces membership on a second signed-in account", async ({ browser, page
       data: { query: "Rime star", strategy: "semantic", documentIds: [doc.id] },
     });
     expect(retrieval.status()).toBe(404);
+    const foreignScope = await other.request.post(pathFor("/api/conversations", otherWorkspaceId), {
+      data: { title: `${prefix}invalid scope`, mode: "knowledge", documentIds: [doc.id] },
+    });
+    expect(foreignScope.status()).toBe(404);
   } finally {
     await otherContext.close();
     await clearFixtureData(page, workspaceId, prefix);
@@ -197,11 +346,12 @@ test("enforces membership on a second signed-in account", async ({ browser, page
 });
 
 test("handles empty evidence, stopped activity, a provider failure and quota exhaustion", async ({ page }) => {
+  test.skip(!quotaCredentials, "A separate disposable account is needed to exhaust the full daily quota.");
   const workspaceId = await signIn(page, quotaCredentials);
   await clearFixtureData(page, workspaceId, prefix);
   try {
     await importDocument(page, workspaceId, `${prefix}signal.txt`, Buffer.from("A luminous signal report observes seven luminous beacons."), "text/plain");
-    const conversation = await createConversation(page, workspaceId, `${prefix}chat states`);
+    const conversation = await createConversation(page, workspaceId, `${prefix}chat states`, { mode: "knowledge" });
     await page.goto(`/w/${workspaceId}/chat?conversation=${conversation.id}`);
 
     await submit(page, "luminous signal beacons");
@@ -214,29 +364,29 @@ test("handles empty evidence, stopped activity, a provider failure and quota exh
 
     const route = pathFor("/api/chat", workspaceId);
     const absent = await page.request.post(route, {
-      data: { requestId: randomUUID(), conversationId: conversation.id, text: "Unsupported question", documentIds: [] },
+      data: { requestId: randomUUID(), conversationId: conversation.id, text: "Unsupported question", mode: "knowledge", documentIds: [] },
     });
     expect(absent.ok()).toBe(true);
     const evidenceStream = await absent.text();
     expect(evidenceStream).toContain("enough information");
 
+    await page.request.patch(pathFor(`/api/conversations/${conversation.id}`, workspaceId), { data: { documentIds: null } });
+    await page.reload();
     await submit(page, "luminous [fixture:provider-error]");
     await expect(page.getByRole("alert").filter({ hasText: /provider|intelligence|generate|answer/i }).first()).toBeVisible();
 
-    const settingsResponse = await page.request.get(pathFor("/api/workspace", workspaceId));
-    expect(settingsResponse.ok()).toBe(true);
-    const settings: WorkspaceSettings = await settingsResponse.json();
+    const settings = await getWorkspaceSettings(page, workspaceId);
     const remaining = settings.usage.dailyMessageLimit - settings.usage.messagesUsed;
     expect(remaining).toBeLessThanOrEqual(25);
     for (let attempt = 0; attempt < remaining; attempt++) {
       const accepted = await page.request.post(route, {
-        data: { requestId: randomUUID(), conversationId: conversation.id, text: "Unsupported question", documentIds: [] },
+        data: { requestId: randomUUID(), conversationId: conversation.id, text: "Count to two.", mode: "general" },
       });
       expect(accepted.ok()).toBe(true);
       await accepted.body();
     }
     const capped = await page.request.post(route, {
-      data: { requestId: randomUUID(), conversationId: conversation.id, text: "Unsupported question", documentIds: [] },
+      data: { requestId: randomUUID(), conversationId: conversation.id, text: "Count to three.", mode: "general" },
     });
     expect(capped.status()).toBe(429);
     expect((await capped.json()).error.code).toMatch(/quota|limit/i);

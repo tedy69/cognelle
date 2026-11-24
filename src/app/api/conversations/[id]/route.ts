@@ -1,8 +1,9 @@
 import { z } from "zod";
-import { deleteConversation, getConversation, renameConversation } from "@/server/conversations";
-import { api, json, readJson, routeId, workspaceAccess, type IdRoute } from "@/server/http/request";
+import { deleteConversation, getConversation, updateConversation } from "@/server/conversations";
+import { api, conversationSettings, json, readJson, routeId, workspaceAccess, type IdRoute } from "@/server/http/request";
 
-const renameInput = z.object({ title: z.string().trim().min(1).max(120) }).strict();
+const changesInput = z.object({ title: z.string().trim().min(1).max(120).optional(), ...conversationSettings })
+  .strict().refine((changes) => Object.keys(changes).length > 0);
 
 export const GET = api(async (request, context: IdRoute) => {
   const { workspace, user } = await workspaceAccess(request);
@@ -11,8 +12,8 @@ export const GET = api(async (request, context: IdRoute) => {
 
 export const PATCH = api(async (request, context: IdRoute) => {
   const { workspace, user } = await workspaceAccess(request);
-  const { title } = renameInput.parse(await readJson(request));
-  return json({ conversation: await renameConversation(workspace.id, user.id, await routeId(context), title) });
+  const changes = changesInput.parse(await readJson(request));
+  return json({ conversation: await updateConversation(workspace.id, user.id, await routeId(context), changes) });
 });
 
 export const DELETE = api(async (request, context: IdRoute) => {

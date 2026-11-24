@@ -445,7 +445,6 @@ kbd {
 .ask-mark svg { width: 34px; height: 34px; transform: rotate(-10deg); }
 .ask-empty h1 { margin-bottom: 7px; }
 .ask-empty > p { max-width: 47ch; color: var(--text-secondary); }
-.ask-empty .ask-import { margin-top: 15px; }
 .prompt-examples { width: min(390px, 100%); margin: 30px auto 0; text-align: left; }
 .prompt-examples > p { margin: 0 0 7px 2px; color: var(--text-muted); font-weight: 600; font-size: 12px; }
 .prompt-examples button {
@@ -505,7 +504,16 @@ kbd {
 .composer-note { margin-top: 7px; text-align: center; min-height: 18px; }
 .composer-note-mobile { display: none; }
 .composer-error { margin-bottom: 8px; }
-.scope-trigger .scope-chevron { width: 12px; height: 12px; }
+.composer-controls .mode-trigger { gap: 6px; }
+.scope-trigger .scope-chevron, .mode-trigger .mode-chevron { width: 12px; height: 12px; }
+.mode-menu { width: min(294px, calc(100vw - 16px)); }
+.mode-menu-item { align-items: flex-start; padding: 7px 8px; }
+.mode-menu-item > svg { margin-top: 2px; }
+.mode-menu-text { flex: 1; min-width: 0; }
+.mode-menu-text strong, .mode-menu-text small { display: block; }
+.mode-menu-text strong { font-weight: 650; }
+.mode-menu-check { margin: 2px 0 0 auto; }
+.mode-menu-item[data-highlighted] small { color: var(--text-secondary); }
 .jump-button { position: absolute; bottom: calc(100% + 4px); left: calc(50% - 17px); box-shadow: var(--dialog-shadow); border-radius: 50%; }
 
 @media (min-width: 1024px) {
@@ -527,6 +535,13 @@ kbd {
   .transcript { padding: 20px 14px 12px; gap: 20px; }
   .inline-citation { min-width: 30px; min-height: 28px; }
   .source-chip { min-height: 44px; }
+}
+
+@media (max-width: 379px) {
+  .composer-controls .scope-trigger { width: 44px; padding: 0; }
+  .composer-controls .scope-trigger > span,
+  .composer-controls .scope-trigger .scope-chevron,
+  .mode-trigger .mode-trigger-icon { display: none; }
 }
 
 /* Sources */

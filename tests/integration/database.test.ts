@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFile } from "node:fs/promises";
 import type { Pool } from "pg";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { byteStream, createFixtureWorkspace, prepareTestEnvironment, removeFixtureWorkspace } from "../fixtures/database";
@@ -45,9 +46,48 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
     expect(schema).toMatchObject({ type: "vector(768)", extension: expect.any(String) });
   });
 
+  it("migrates legacy conversations and backfills only cited assistant responses", async () => {
+    const { transaction } = await import("@/server/db");
+    const migration = await readFile(new URL("../../drizzle/0003_intelligence_modes.sql", import.meta.url), "utf8");
+    await transaction(async (client) => {
+      await client.query(`
+        CREATE TEMP TABLE conversations(id uuid PRIMARY KEY) ON COMMIT DROP;
+        CREATE TEMP TABLE messages(id uuid PRIMARY KEY, workspace_id uuid, role text) ON COMMIT DROP;
+        CREATE TEMP TABLE message_sources(workspace_id uuid, message_id uuid) ON COMMIT DROP;
+      `);
+      const workspaceId = randomUUID();
+      const cited = randomUUID();
+      const uncited = randomUUID();
+      const user = randomUUID();
+      await client.query("INSERT INTO conversations (id) VALUES ($1)", [randomUUID()]);
+      await client.query(`
+        INSERT INTO messages (id, workspace_id, role) VALUES
+          ($1, $4, 'assistant'), ($2, $4, 'assistant'), ($3, $4, 'user')
+      `, [cited, uncited, user, workspaceId]);
+      await client.query("INSERT INTO message_sources (workspace_id, message_id) VALUES ($1, $2), ($1, $3)", [
+        workspaceId, cited, user,
+      ]);
+
+      for (const statement of migration.split("--> statement-breakpoint")) {
+        await client.query(statement);
+      }
+      const preferences = await client.query("SELECT mode, document_ids FROM conversations");
+      expect(preferences.rows).toEqual([{ mode: "auto", document_ids: null }]);
+      const metadata = await client.query<{ id: string; mode: string | null; kind: string | null }>(
+        "SELECT id, intelligence_mode AS mode, answer_kind AS kind FROM messages",
+      );
+      expect(metadata.rows).toEqual(expect.arrayContaining([
+        { id: cited, mode: "knowledge", kind: "grounded" },
+        { id: uncited, mode: null, kind: null },
+        { id: user, mode: null, kind: null },
+      ]));
+    });
+  });
+
   it("publishes a PDF atomically and returns exact page provenance for all retrieval strategies", async () => {
     const { getDocument, importDocument } = await import("@/server/documents");
     const { retrieve } = await import("@/server/retrieval");
+    const { shouldRetrieve } = await import("@/server/http/chat-policy");
     const needle = "HM-291 lighthouse mirrors illuminate a north star each Tuesday.";
     const { document } = await importDocument(first.workspaceId, {
       name: "two distinct pages.pdf",
@@ -65,6 +105,10 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
       [document.id],
     );
     expect(versions.rows).toEqual([{ page: 1, version: 1, dimensions: 768 }, { page: 2, version: 1, dimensions: 768 }]);
+    const automatic = { mode: "auto", documentIds: null } as const;
+    expect(await shouldRetrieve(first.workspaceId, automatic, "HM-291")).toBe(true);
+    expect(await shouldRetrieve(first.workspaceId, automatic, "How do I boil an egg?")).toBe(false);
+    expect(await shouldRetrieve(second.workspaceId, automatic, "HM-291")).toBe(false);
 
     for (const strategy of ["semantic", "keyword", "hybrid"] as const) {
       const result = await retrieve({ ...scope, strategy });
@@ -134,6 +178,76 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
     expect(await listConversations(first.workspaceId, second.userId)).toEqual([]);
     await expect(getConversation(first.workspaceId, second.userId, own.id)).rejects.toMatchObject({ status: 404 });
     await expect(getConversation(second.workspaceId, second.userId, own.id)).rejects.toMatchObject({ status: 404 });
+  });
+
+  it("persists conversation mode, source scope and each assistant response kind", async () => {
+    const { createConversation, finishChat, getConversation, reserveChat, updateConversation } = await import("@/server/conversations");
+    const { importDocument } = await import("@/server/documents");
+    const fixture = await createFixtureWorkspace(pool);
+    try {
+      const { workspaceId, userId } = fixture;
+      const { document } = await importDocument(workspaceId, {
+        name: "mode fixture.txt", stream: byteStream("KINGFISHER-17 firmware maintenance begins at 18:10 UTC."),
+      });
+      await processFixtureRun(pool, document.id);
+      const { document: foreign } = await importDocument(second.workspaceId, {
+        name: "other workspace fixture.txt", stream: byteStream("Outside workspace mode preference fixture."),
+      });
+      await processFixtureRun(pool, foreign.id);
+
+      const conversation = await createConversation(workspaceId, userId, "Mode preferences");
+      expect(conversation).toMatchObject({ mode: "auto", documentIds: null });
+      await expect(updateConversation(workspaceId, userId, conversation.id, {
+        mode: "knowledge", documentIds: [foreign.id],
+      })).rejects.toMatchObject({ status: 404 });
+      expect((await getConversation(workspaceId, userId, conversation.id)).conversation)
+        .toMatchObject({ mode: "auto", documentIds: null });
+
+      expect(await updateConversation(workspaceId, userId, conversation.id, {
+        mode: "knowledge", documentIds: [document.id],
+      })).toMatchObject({ mode: "knowledge", documentIds: [document.id] });
+      expect(await updateConversation(workspaceId, userId, conversation.id, { mode: "general" }))
+        .toMatchObject({ mode: "general", documentIds: [document.id] });
+
+      const input = { workspaceId, userId, conversationId: conversation.id, text: "Check the document." };
+      await expect(reserveChat({ ...input, requestId: randomUUID(), documentIds: [foreign.id] }))
+        .rejects.toMatchObject({ status: 404 });
+      const requestId = randomUUID();
+      const general = await reserveChat({ ...input, requestId });
+      expect(general).toMatchObject({ mode: "general", documentIds: [document.id] });
+      await finishChat({
+        conversationId: conversation.id, requestId, assistantMessageId: general.assistantMessageId,
+        status: "complete", answerKind: "general", parts: [{ type: "text", text: "General test answer." }],
+      });
+
+      const abstainId = randomUUID();
+      const knowledge = await reserveChat({ ...input, requestId: abstainId, mode: "knowledge", documentIds: [] });
+      expect(knowledge).toMatchObject({ mode: "knowledge", documentIds: [] });
+      expect(knowledge.history.at(-1)?.metadata).toMatchObject({ mode: "general", answerKind: "general" });
+      await finishChat({
+        conversationId: conversation.id, requestId: abstainId, assistantMessageId: knowledge.assistantMessageId,
+        status: "complete", answerKind: "abstained", parts: [{ type: "text", text: "Insufficient evidence." }],
+      });
+      const saved = await getConversation(workspaceId, userId, conversation.id);
+      expect(saved.conversation).toMatchObject({ mode: "knowledge", documentIds: [] });
+      expect(saved.messages.filter(({ role }) => role === "assistant").map(({ metadata }) => metadata)).toEqual([
+        { mode: "general", answerKind: "general", status: "complete" },
+        { mode: "knowledge", answerKind: "abstained", status: "complete" },
+      ]);
+
+      const resetId = randomUUID();
+      const automatic = await reserveChat({ ...input, requestId: resetId, mode: "auto", documentIds: null });
+      expect(automatic).toMatchObject({ mode: "auto", documentIds: null });
+      await finishChat({
+        conversationId: conversation.id, requestId: resetId, assistantMessageId: automatic.assistantMessageId,
+        status: "stopped", parts: [],
+      });
+      expect((await getConversation(workspaceId, userId, conversation.id)).conversation)
+        .toMatchObject({ mode: "auto", documentIds: null });
+      expect((await pool.query("SELECT id FROM usage_events WHERE user_id=$1 AND kind='chat'", [userId])).rowCount).toBe(3);
+    } finally {
+      await removeFixtureWorkspace(pool, fixture);
+    }
   });
 
   it("atomically enforces per-user, global concurrency and daily chat allowances", async () => {

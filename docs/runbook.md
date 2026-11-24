@@ -16,7 +16,9 @@ The default generation model is `gemini-3.1-flash-lite`. The default embedding m
 
 Keep the configured Gemini project on the account tier you intend to use. Cognelle budgets daily usage in PostgreSQL and has no secondary paid model. Account-specific free-tier eligibility and remaining provider allowance are determined by Google. An HTTP 402 from Gemini needs a billing check in [Google AI Studio](https://aistudio.google.com/projects). Cognelle surfaces the billing error and stops automatically retrying the indexing job. The deterministic adapter requires a local opt-in and uses a separate embedding profile. Changing embedding models on populated storage is rejected. Export originals and import them into a fresh installation to migrate profiles.
 
-Chat generation sends only the current question, up to three bounded recent user questions, and selected passages. Embedding sends document chunks or a retrieval query. Delete removes the original and index. Historical source entries become unavailable, and answer text already generated can retain quotations. Backups may retain deleted data until their retention window expires.
+General chat sends the current question and bounded conversation context to Gemini. It bypasses the document index and the embedding API. Knowledge and source-aware Auto turns can send a retrieval query for embedding and selected passages for generation. Auto can decide to use the Library based on local signals, including overlapping terms. Use General for a turn without automatic document lookup. Indexing an uploaded document sends its extracted passages for embedding independently of the conversation mode.
+
+Deleting a document removes the original and index. Its earlier citations become unavailable, and saved answers can retain quotations. An explicit source selection stays explicit if all its sources disappear. Backups may retain deleted data until their retention window expires.
 
 ## Backups and recovery
 

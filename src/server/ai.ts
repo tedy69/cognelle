@@ -10,7 +10,7 @@ import { AppError } from "./errors";
 const dimension = 768;
 
 type Evidence = { text: string };
-type ChatModelOptions = { evidence?: readonly Evidence[]; prompt?: string };
+type ChatModelOptions = { evidence?: readonly Evidence[]; prompt?: string; previousQuestion?: string };
 
 export function embeddingProfile() {
   const config = getConfig();
@@ -143,15 +143,19 @@ export function getChatModel(options: ChatModelOptions = {}) {
       }
       const evidence = options.evidence?.[0]?.text;
       const sentence = evidence?.replace(/\s+/gu, " ").split(/(?<=[.!?])\s+/u)[0]?.slice(0, 320);
-      const answer = sentence
-        ? `${sentence} [1]`
-        : "Your sources don’t contain enough information to answer that.";
+      const answer = options.evidence
+        ? sentence && !options.prompt?.includes("[fixture:unsupported]") ? `${sentence} [1]` : "NO_SOURCE_EVIDENCE"
+        : options.previousQuestion
+          ? `You mentioned: ${options.previousQuestion}
+
+General response to ${options.prompt ?? "your question"}`
+          : `General response to ${options.prompt ?? "your question"}`;
       type StreamResult = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
       type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
       const chunks: StreamPart[] = [
         { type: "stream-start", warnings: [] },
         { type: "text-start", id: "answer" },
-        ...(answer.match(/.{1,12}/gu) ?? []).map((delta) => ({ type: "text-delta" as const, id: "answer", delta })),
+        ...(answer.match(/[\s\S]{1,12}/gu) ?? []).map((delta) => ({ type: "text-delta" as const, id: "answer", delta })),
         { type: "text-end", id: "answer" },
         {
           type: "finish",

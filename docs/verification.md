@@ -1,5 +1,21 @@
 # Cognelle verification report
 
+## Intelligence modes, November 25, 2026
+
+| Check | Result |
+| --- | --- |
+| `pnpm lint` and `pnpm typecheck` | Passed |
+| `pnpm test` | 28 unit tests passed |
+| `pnpm db:migrate` | Applied the intelligence modes migration to the disposable database and both local Compose databases |
+| `TEST_DATABASE_URL=… pnpm test:integration` | 9 PostgreSQL tests passed, including migration of legacy rows and mode, scope, and quota persistence |
+| `COGNELLE_SCREENSHOTS=1 pnpm test:e2e` | 6 Chromium workflows passed in 57.7 seconds using the deterministic provider |
+
+The browser checks cover Auto with an empty Library, General with indexed documents and conversation history, Auto with exact source scope, Auto fallback after insufficient evidence, unrelated Auto questions, and Knowledge abstention. General and ungrounded paths with no retrieval kept embedding usage unchanged. An Auto turn that attempted retrieval before falling back used one message allowance. The run also verified exact PDF citation pages at all six viewport widths, cross-account isolation, and shared quota enforcement.
+
+The November 25 screenshots include the [mode picker at 320 pixels](../artifacts/screenshots/ask-mode-menu-320.png), [Auto general answer](../artifacts/screenshots/chat-auto-general-answer.png), and [Knowledge abstention](../artifacts/screenshots/chat-knowledge-abstention.png). A live Gemini smoke on the updated standalone build verified Auto in an empty Library, General using conversation history with a source selected, Knowledge with a real persisted citation, and Knowledge abstention on an empty selection. The Auto and General smoke turns spent zero embedding units. The full live evaluation corpus remains unrun.
+
+## Initial workspace, November 24, 2026
+
 Verified locally on November 24, 2026, using Docker Desktop, real PostgreSQL 17 and pgvector, and Cognelle's explicit deterministic provider. The bulk of app testing used Chromium.
 
 | Check | Result |
