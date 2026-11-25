@@ -1,5 +1,30 @@
 # Cognelle verification report
 
+## Context-aware workspace update, November 25, 2026
+
+The standalone app and background worker ran locally against isolated PostgreSQL 18.6 with pgvector 0.8.2. Docker Desktop did not expose its engine socket during this run, so startup with Compose remains unverified for this revision.
+
+| Check | Result |
+| --- | --- |
+| `pnpm install --frozen-lockfile`, `pnpm lint`, `pnpm typecheck` | Passed |
+| `pnpm test` | 35 unit tests passed |
+| `pnpm db:migrate` | All six migrations applied successfully to an empty database |
+| `TEST_DATABASE_URL=… pnpm test:integration` | 12 PostgreSQL tests passed |
+| `pnpm build` and standalone readiness | Passed on both deterministic and Gemini instances |
+| `COGNELLE_SCREENSHOTS=1 pnpm test:e2e` | 9 Chromium workflows passed in 47.6 seconds on the final standalone build |
+| Safari software keyboard | iPhone 14 simulator, iOS 18.4. Typed and sent a question while the software keyboard was open and verified the General answer |
+| WebKit login smoke | Dark mode sign-in rendered without horizontal overflow at 390 × 844 and 375 × 812 |
+| Standalone rendering and parsing | Chromium rendered KaTeX math and a TypeScript block at 375 × 812 in dark mode. The web runtime extracted a temporary DOCX attachment |
+| Live Gemini | Auto with an empty Library streamed and saved a General answer without embeddings. A question about synthetic field notes invoked `searchKnowledge`, streamed the expected answer, and saved an inspectable citation |
+| `pnpm audit --prod` | Reported no known production dependency vulnerabilities |
+| `docker compose --env-file .env.example --profile caddy config --quiet` | Passed configuration validation |
+
+The database run checked the HNSW index and scoped retrieval option, bounded rolling summaries, format ingestion, no duplicate embedding charge, and attachment ownership and expiration. The browser run verified empty-Library chat, mode and scope history, retrieval events, explicit Auto abstention, collection scope, exact citation pages, archive and restore, DOCX and CSV imports, notes and pasted text, temporary attachment isolation, failed-import retry, Lab answer generation, cancellation, provider rate limiting, and account isolation.
+
+Chromium captured app states at 1440 × 900, 1280 × 800, 1024 × 768, 768 × 1024, 390 × 844, 375 × 812, and an additional 320-pixel pass. Evidence is in [the screenshots directory](../artifacts/screenshots/workspace-v2), including the [Safari software keyboard](../artifacts/screenshots/workspace-v2/safari-ios18-keyboard.png), [collection-grounded answer](../artifacts/screenshots/workspace-v2/chat-collection-grounded.png), and [source types](../artifacts/screenshots/workspace-v2/library-source-types.png).
+
+The browser and database suites use the deterministic provider. The live tool-call smoke ran with Gemini on a separate database, and the test document and chat were removed afterward. Physical iPhone testing and the full live Gemini corpus remain open. See [evaluation](evaluation.md) for measured retrieval metrics and their limits.
+
 ## Intelligence modes, November 25, 2026
 
 | Check | Result |

@@ -1,13 +1,13 @@
 "use client";
 
-import { BookOpen, Check, ChevronDown, MessageCircle, Sparkles } from "lucide-react";
+import { BookOpen, Check, ChevronDown, MessageCircle, Waypoints } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { useId } from "react";
 import { Button } from "@/components/ui/button";
 import type { IntelligenceMode } from "@/lib/contracts";
 
 const modes = [
-  { value: "auto", label: "Auto", description: "Uses documents when the question calls for them.", icon: Sparkles },
+  { value: "auto", label: "Auto", description: "Uses documents when the question calls for them.", icon: Waypoints },
   { value: "general", label: "General", description: "Answers using the model’s general knowledge.", icon: MessageCircle },
   { value: "knowledge", label: "Knowledge", description: "Answers using evidence from your selected documents.", icon: BookOpen },
 ] as const;

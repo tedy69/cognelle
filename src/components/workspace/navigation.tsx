@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useId, useRef, useState, type KeyboardEvent } from "react";
-import { BookOpen, Ellipsis, FlaskConical, MessageCircle, Pencil, Plus, Search, Settings, Trash2 } from "lucide-react";
+import { Archive, ArchiveRestore, BookOpen, Ellipsis, FlaskConical, Folders, MessageCircle, Pencil, Plus, Search, Settings, Trash2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -17,9 +17,9 @@ export const navigation = [
 ] as const;
 
 export type Section = (typeof navigation)[number]["id"];
-export type ConversationAction = { kind: "rename" | "delete"; conversation: ConversationItem };
+export type ConversationAction = { kind: "rename" | "delete" | "archive" | "restore"; conversation: ConversationItem };
 
-function ConversationMenu({
+export function ConversationMenu({
   conversation, onAction,
 }: {
   conversation: ConversationItem;
@@ -37,6 +37,11 @@ function ConversationMenu({
           <DropdownMenu.Item className="menu-item" onSelect={() => onAction({ kind: "rename", conversation })}>
             <Pencil /> Rename
           </DropdownMenu.Item>
+          <DropdownMenu.Item className="menu-item" onSelect={() => onAction({
+            kind: conversation.archivedAt ? "restore" : "archive", conversation,
+          })}>
+            {conversation.archivedAt ? <><ArchiveRestore /> Restore conversation</> : <><Archive /> Archive conversation</>}
+          </DropdownMenu.Item>
           <DropdownMenu.Item className="menu-item danger-text" onSelect={() => onAction({ kind: "delete", conversation })}>
             <Trash2 /> Delete conversation
           </DropdownMenu.Item>
@@ -47,7 +52,7 @@ function ConversationMenu({
 }
 
 export function Sidebar({
-  section, base, workspaceName, user, conversations, activeId, onSearch, onNew, onNavigate, onAction, shortcut,
+  section, base, workspaceName, user, conversations, activeId, activeView, onSearch, onNew, onNavigate, onAction, shortcut,
 }: {
   section: Section;
   base: string;
@@ -55,6 +60,7 @@ export function Sidebar({
   user: { name: string; email: string };
   conversations: ConversationItem[];
   activeId: string | null;
+  activeView?: "collections" | "archive";
   onSearch: () => void;
   onNew: () => void;
   onNavigate?: () => void;
@@ -75,10 +81,18 @@ export function Sidebar({
       </div>
       <nav className="sidebar-nav" aria-label="Workspace">
         {navigation.slice(0, 3).map(({ id, title, icon: Icon }) => (
-          <Link key={id} className="nav-row" href={`${base}/${id}`} onClick={onNavigate}
-            aria-current={id === section ? "page" : undefined}>
-            <Icon aria-hidden="true" /> <span className="nav-text">{title}</span>
-          </Link>
+          <div className="nav-group" key={id}>
+            <Link className="nav-row" href={`${base}/${id}`} onClick={onNavigate}
+              aria-current={id === section && !activeView ? "page" : undefined}>
+              <Icon aria-hidden="true" /> <span className="nav-text">{title}</span>
+            </Link>
+            {id === "library" && (
+              <Link className="nav-row" href={`${base}/library?view=collections`} onClick={onNavigate}
+                aria-current={activeView === "collections" ? "page" : undefined}>
+                <Folders aria-hidden="true" /> <span className="nav-text">Collections</span>
+              </Link>
+            )}
+          </div>
         ))}
       </nav>
       <section className="sidebar-recents" aria-label="Recent chats">
@@ -96,6 +110,10 @@ export function Sidebar({
         ))}
       </section>
       <div className="sidebar-footer">
+        <Link className="nav-row" href={`${base}/chat?view=archive`} onClick={onNavigate}
+          aria-current={activeView === "archive" ? "page" : undefined}>
+          <Archive aria-hidden="true" /> Archived
+        </Link>
         <Link className="nav-row" href={`${base}/settings`} onClick={onNavigate} aria-current={section === "settings" ? "page" : undefined}>
           <Settings /> Settings
         </Link>

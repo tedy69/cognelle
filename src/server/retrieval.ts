@@ -1,6 +1,8 @@
 import type { Pool, PoolClient } from "pg";
+import type { SourceType } from "@/lib/contracts";
 import { embedQuery, embeddingProfile } from "./ai";
-import { getPool } from "./db";
+import { getConfig } from "./config";
+import { getPool, transaction } from "./db";
 import { AppError, missing } from "./errors";
 import type { DocumentMime } from "./storage";
 
@@ -34,6 +36,8 @@ export type RetrievalOptions = {
   minSimilarity?: number;
   signal?: AbortSignal;
   scopePolicy?: "available";
+  vectorSearch?: "exact" | "hnsw";
+  sourceTypes?: SourceType[];
 };
 export type RetrievalResult = {
   strategy: RetrievalStrategy;
@@ -115,6 +119,19 @@ const eligible = `
     AND d.status='ready' AND d.active_version=c.version
 `;
 
+export async function hasIndexedKnowledge(workspaceId: string, ids: string[] | null) {
+  return ids?.length === 0 ? false : Boolean((await getPool().query(`SELECT 1 ${eligible} LIMIT 1`, [workspaceId, ids])).rowCount);
+}
+
+export async function selectedRetrievalChunks(workspaceId: string, ids: string[]) {
+  const { rows } = await getPool().query<RetrievalChunk>(`
+    SELECT ${projection} ${eligible} AND c.id=ANY($3::uuid[])
+    ORDER BY array_position($3::uuid[], c.id)
+  `, [workspaceId, null, ids]);
+  if (rows.length !== ids.length) throw missing("Selected passage");
+  return rows;
+}
+
 export async function hasKnowledgeMatch(
   workspaceId: string, documentIds: string[] | null, terms: string[], identifiers: string[],
 ) {
@@ -139,20 +156,23 @@ export async function hasKnowledgeMatch(
 }
 
 export async function retrieve(options: RetrievalOptions): Promise<RetrievalResult> {
+  const config = getConfig();
   const {
-    workspaceId, query, documentIds, strategy = "hybrid", topK = 5, candidateCount = 20,
-    rrfK = 60, contextBudget = 3000, minSimilarity, signal, scopePolicy,
+    workspaceId, query, documentIds, strategy = "hybrid", topK = config.RAG_CONTEXT_CHUNKS, candidateCount = config.RAG_CANDIDATES,
+    rrfK = 60, contextBudget = 3000, minSimilarity, signal, scopePolicy, vectorSearch = config.RAG_VECTOR_SEARCH, sourceTypes,
   } = options;
   const start = performance.now();
-  const scope = scopePolicy === "available" ? documentIds ?? null : await validateDocumentScope(workspaceId, documentIds);
   const pool = getPool();
+  const selected = scopePolicy === "available" ? documentIds ?? null : await validateDocumentScope(workspaceId, documentIds);
+  const scope = sourceTypes === undefined ? selected : (await pool.query<{ id: string }>(`
+    SELECT id FROM documents WHERE workspace_id=$1 AND source_type=ANY($2::text[])
+      AND ($3::uuid[] IS NULL OR id=ANY($3::uuid[])) AND status='ready'
+  `, [workspaceId, sourceTypes, selected])).rows.map(({ id }) => id);
   let semanticMs = 0;
   let keywordMs = 0;
   let embeddingMs = 0;
   signal?.throwIfAborted();
-  const hasSources = scope === null || scope.length > 0
-    ? Boolean((await pool.query(`SELECT 1 ${eligible} LIMIT 1`, [workspaceId, scope])).rowCount)
-    : false;
+  const hasSources = await hasIndexedKnowledge(workspaceId, scope);
 
   const semanticBranch = async (): Promise<RetrievalChunk[]> => {
     if (!hasSources || strategy === "keyword") return [];
@@ -161,13 +181,25 @@ export async function retrieve(options: RetrievalOptions): Promise<RetrievalResu
     embeddingMs = performance.now() - started;
     signal?.throwIfAborted();
     started = performance.now();
-    const { rows } = await pool.query<RetrievalChunk>(`
-      SELECT ${projection}, 1 - (c.embedding <=> $3::vector) AS "semanticSimilarity"
-      ${eligible} AND c.profile=$4
-        AND ($5::double precision IS NULL OR 1 - (c.embedding <=> $3::vector) >= $5)
-      ORDER BY c.embedding <=> $3::vector, c.id
-      LIMIT $6
-    `, [workspaceId, scope, JSON.stringify(embedding), embeddingProfile(), minSimilarity ?? null, candidateCount]);
+    const values = [workspaceId, scope, JSON.stringify(embedding), embeddingProfile(), minSimilarity ?? null, candidateCount];
+    const approximate = vectorSearch === "hnsw" ? await transaction(async (client) => {
+      await client.query("SET LOCAL hnsw.iterative_scan = 'strict_order'");
+      return client.query<RetrievalChunk>(`
+        SELECT ${projection}, 1 - (c.embedding <=> $3::vector) AS "semanticSimilarity"
+        ${eligible} AND c.profile=$4
+          AND ($5::double precision IS NULL OR 1 - (c.embedding <=> $3::vector) >= $5)
+        ORDER BY c.embedding <=> $3::vector LIMIT $6
+      `, values);
+    }) : null;
+    signal?.throwIfAborted();
+    const { rows } = approximate && approximate.rows.length >= candidateCount ? approximate : await pool.query<RetrievalChunk>(`
+      WITH matches AS MATERIALIZED (
+        SELECT ${projection}, 1 - (c.embedding <=> $3::vector) AS "semanticSimilarity"
+        ${eligible} AND c.profile=$4
+      )
+      SELECT * FROM matches WHERE $5::double precision IS NULL OR "semanticSimilarity" >= $5
+      ORDER BY "semanticSimilarity" DESC, id LIMIT $6
+    `, values);
     semanticMs = performance.now() - started;
     return rows.map((chunk, index) => ({ ...chunk, semanticPosition: index + 1 }));
   };

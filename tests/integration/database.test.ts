@@ -5,9 +5,19 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { byteStream, createFixtureWorkspace, prepareTestEnvironment, removeFixtureWorkspace } from "../fixtures/database";
 import { mostRecentRun, processFixtureRun } from "../fixtures/ingestion";
 import { makeFixturePdf } from "../fixtures/pdf";
+import { csvFixture, noteFixture, pastedFixture, wordFixture } from "../fixtures/sources";
 
 const databaseUrl = process.env.TEST_DATABASE_URL;
 type Workspace = Awaited<ReturnType<typeof createFixtureWorkspace>>;
+
+async function embeddingUsage(pool: Pool, workspaceId: string) {
+  const { rows: [usage] } = await pool.query<{ units: number }>(
+    "SELECT coalesce(sum(units), 0)::int AS units FROM usage_events WHERE workspace_id = $1 AND kind = 'embedding'",
+    [workspaceId],
+  );
+  return usage.units;
+}
+
 
 describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
   let pool: Pool;
@@ -35,15 +45,20 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
     }
   });
 
-  it("runs on PostgreSQL 17 with a real 768-dimensional pgvector column", async () => {
+  it("runs on PostgreSQL 17 or newer with a real 768-dimensional pgvector column", async () => {
     const { rows: [version] } = await pool.query<{ server_version_num: string }>("SHOW server_version_num");
-    expect(version.server_version_num).toMatch(/^17/);
+    expect(Number(version.server_version_num)).toBeGreaterThanOrEqual(170000);
     const { rows: [schema] } = await pool.query<{ type: string; extension: string }>(`
       SELECT format_type(a.atttypid, a.atttypmod) AS type, e.extversion AS extension
       FROM pg_attribute a CROSS JOIN pg_extension e
       WHERE a.attrelid = 'document_chunks'::regclass AND a.attname = 'embedding' AND e.extname = 'vector'
     `);
     expect(schema).toMatchObject({ type: "vector(768)", extension: expect.any(String) });
+    const { rows: [index] } = await pool.query<{ indexdef: string }>(`
+      SELECT indexdef FROM pg_indexes
+      WHERE tablename = 'document_chunks' AND indexname = 'document_chunks_embedding_hnsw_idx'
+    `);
+    expect(index?.indexdef).toMatch(/USING hnsw \(embedding vector_cosine_ops\)/);
   });
 
   it("migrates legacy conversations and backfills only cited assistant responses", async () => {
@@ -119,6 +134,10 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
       if (strategy === "hybrid") expect(match.rrfScore).toBeGreaterThan(0);
     }
 
+    const indexed = await retrieve({ ...scope, strategy: "semantic", vectorSearch: "hnsw", candidateCount: 1, topK: 1 });
+    expect(indexed.chunks).toHaveLength(1);
+    expect(indexed.chunks[0]).toMatchObject({ documentId: document.id, page: 2 });
+
     await expect(pool.query("UPDATE document_chunks SET embedding='[1,0]'::vector WHERE document_id=$1", [document.id]))
       .rejects.toMatchObject({ message: expect.stringMatching(/expected 768 dimensions/) });
     expect((await retrieve({ ...scope, documentIds: [], strategy: "hybrid" })).chunks).toEqual([]);
@@ -128,6 +147,7 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
     const { getDocument, importDocument, readDocument } = await import("@/server/documents");
     const { retrieve } = await import("@/server/retrieval");
     const upload = (name: string) => ({ name, stream: byteStream("Unique amber trident fixture OY-309.") });
+    const before = await embeddingUsage(pool, first.workspaceId);
     const copies = await Promise.all([
       importDocument(first.workspaceId, upload("copy-one.txt")),
       importDocument(first.workspaceId, upload("copy-two.txt")),
@@ -139,6 +159,9 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
     expect(outside.document.id).not.toBe(copies[0].document.id);
     await processFixtureRun(pool, copies[0].document.id);
     await processFixtureRun(pool, outside.document.id);
+    const duplicate = await importDocument(first.workspaceId, upload("duplicate after indexing.txt"));
+    expect(duplicate).toMatchObject({ duplicate: true, document: { id: copies[0].document.id } });
+    expect(await embeddingUsage(pool, first.workspaceId)).toBe(before + 1);
     await expect(getDocument(first.workspaceId, outside.document.id)).rejects.toMatchObject({ status: 404 });
     await expect(readDocument(first.workspaceId, outside.document.id)).rejects.toMatchObject({ status: 404 });
 
@@ -147,6 +170,74 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
       .map(({ documentId }) => documentId)).toEqual([copies[0].document.id]);
     await expect(retrieve({ workspaceId: first.workspaceId, query, strategy: "hybrid", documentIds: [outside.document.id] }))
       .rejects.toMatchObject({ status: 404 });
+  });
+
+  it("normalizes DOCX, CSV, notes and pasted text into searchable indexed sources", async () => {
+    const { importDocument, importTextSource, getDocument } = await import("@/server/documents");
+    const { retrieve } = await import("@/server/retrieval");
+    const fixture = await createFixtureWorkspace(pool);
+    const { workspaceId } = fixture;
+    try {
+      const { document: word } = await importDocument(workspaceId, {
+        name: "knowledge-window.docx", stream: byteStream(await wordFixture()),
+      });
+      const { document: csv } = await importDocument(workspaceId, {
+        name: "knowledge-register.csv", stream: byteStream(csvFixture),
+      });
+      const { document: note } = await importTextSource(workspaceId, {
+        sourceType: "note", name: "Inspection note", text: noteFixture,
+      });
+      const { document: pasted } = await importTextSource(workspaceId, {
+        sourceType: "pasted_text", name: "Filter reference", text: pastedFixture,
+      });
+      for (const [{ id }, sourceType, query, excerpt] of [
+        [word, "docx", "LANTERN-47", "14:25 UTC"],
+        [csv, "csv", "BIRCH-69", "Inspect valve 7, then sign the register."],
+        [note, "note", "NIGHTJAR-38", "every seventeen minutes"],
+        [pasted, "pasted_text", "WILLOW-28", "three approved spare filters"],
+      ] as const) {
+        await processFixtureRun(pool, id);
+        expect(await getDocument(workspaceId, id)).toMatchObject({ status: "ready", sourceType });
+        const result = await retrieve({ workspaceId, query, documentIds: [id], strategy: "keyword" });
+        expect(result.chunks[0]).toMatchObject({ documentId: id, text: expect.stringContaining(excerpt) });
+      }
+      expect(await embeddingUsage(pool, workspaceId)).toBe(4);
+    } finally {
+      await removeFixtureWorkspace(pool, fixture);
+    }
+  });
+
+  it("keeps temporary sources outside the Library and accessible only to their owner", async () => {
+    const { createTemporaryAttachment, getTemporaryAttachment, getChatAttachments, deleteTemporaryAttachment } = await import("@/server/attachments");
+    const { listDocuments } = await import("@/server/documents");
+    const fixture = await createFixtureWorkspace(pool);
+    const { workspaceId, userId } = fixture;
+    try {
+      const attachment = await createTemporaryAttachment(workspaceId, userId, {
+        name: "conversation-window.docx", stream: byteStream(await wordFixture()),
+      });
+      expect(attachment).toMatchObject({ name: "conversation-window.docx", sourceType: "docx" });
+      expect(Date.parse(String(attachment.expiresAt))).toBeGreaterThan(Date.now());
+      expect(await listDocuments(workspaceId)).toEqual([]);
+      expect(await embeddingUsage(pool, workspaceId)).toBe(0);
+      expect(await getTemporaryAttachment(workspaceId, userId, attachment.id)).toMatchObject({ id: attachment.id });
+      const attached = await getChatAttachments(workspaceId, userId, [attachment.id]);
+      expect(attached).toEqual([expect.objectContaining({ id: attachment.id, text: expect.stringContaining("14:25 UTC") })]);
+      await expect(getTemporaryAttachment(workspaceId, second.userId, attachment.id)).rejects.toMatchObject({ status: 404 });
+      await expect(getChatAttachments(second.workspaceId, second.userId, [attachment.id])).rejects.toMatchObject({ status: 404 });
+
+      const expiring = await createTemporaryAttachment(workspaceId, userId, {
+        name: "expiring memo.txt", stream: byteStream("Synthetic expired memo."),
+      });
+      await pool.query("UPDATE temporary_attachments SET expires_at=now()-interval '1 minute' WHERE id=$1", [expiring.id]);
+      await expect(getTemporaryAttachment(workspaceId, userId, expiring.id)).rejects.toMatchObject({ status: 404 });
+
+      await deleteTemporaryAttachment(workspaceId, userId, attachment.id);
+      await expect(getChatAttachments(workspaceId, userId, [attachment.id])).rejects.toMatchObject({ status: 404 });
+      expect(await listDocuments(workspaceId)).toEqual([]);
+    } finally {
+      await removeFixtureWorkspace(pool, fixture);
+    }
   });
 
   it("keeps a failed run unpublished, advances the attempt on retry and prevents resurrection on delete", async () => {
@@ -231,8 +322,14 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
       const saved = await getConversation(workspaceId, userId, conversation.id);
       expect(saved.conversation).toMatchObject({ mode: "knowledge", documentIds: [] });
       expect(saved.messages.filter(({ role }) => role === "assistant").map(({ metadata }) => metadata)).toEqual([
-        { mode: "general", answerKind: "general", status: "complete" },
-        { mode: "knowledge", answerKind: "abstained", status: "complete" },
+        {
+          mode: "general", answerKind: "general", status: "complete",
+          selection: { documentIds: [document.id], collectionIds: [], attachmentNames: [] },
+        },
+        {
+          mode: "knowledge", answerKind: "abstained", status: "complete",
+          selection: { documentIds: [], collectionIds: [], attachmentNames: [] },
+        },
       ]);
 
       const resetId = randomUUID();
@@ -245,6 +342,56 @@ describe.skipIf(!databaseUrl)("Cognelle PostgreSQL integration", () => {
       expect((await getConversation(workspaceId, userId, conversation.id)).conversation)
         .toMatchObject({ mode: "auto", documentIds: null });
       expect((await pool.query("SELECT id FROM usage_events WHERE user_id=$1 AND kind='chat'", [userId])).rowCount).toBe(3);
+    } finally {
+      await removeFixtureWorkspace(pool, fixture);
+    }
+  });
+
+  it("persists a rolling summary while retaining the latest ordered turns", async () => {
+    const { createConversation, finishChat, getConversation, reserveChat } = await import("@/server/conversations");
+    const { estimateTokens } = await import("@/server/chunking");
+    const { getConfig } = await import("@/server/config");
+    const fixture = await createFixtureWorkspace(pool);
+    try {
+      const { workspaceId, userId } = fixture;
+      const { id: conversationId } = await createConversation(workspaceId, userId, "Rolling memory fixture", { mode: "general" });
+      await pool.query(`
+        INSERT INTO messages(conversation_id,workspace_id,sequence,role,request_id,status,parts)
+        SELECT $1,$2,step,CASE WHEN step % 2 = 1 THEN 'user' ELSE 'assistant' END,
+          gen_random_uuid(),'complete',jsonb_build_array(jsonb_build_object('type','text','text','Synthetic timeline step ' || step || '.'))
+        FROM generate_series(1,32) AS fixture(step)
+      `, [conversationId, workspaceId]);
+      const readSummary = async () => {
+        const { rows: [summary] } = await pool.query<{ through: string; summary: string }>(
+          "SELECT through_sequence AS through, summary FROM conversation_summaries WHERE workspace_id=$1 AND conversation_id=$2",
+          [workspaceId, conversationId],
+        );
+        return summary;
+      };
+      const requestId = randomUUID();
+      const initial = await reserveChat({ workspaceId, userId, conversationId, requestId, text: "Continue the timeline." });
+      expect(initial.history.length).toBeLessThanOrEqual(24);
+      expect(initial.history.at(-1)?.parts[0]).toMatchObject({ text: "Synthetic timeline step 32." });
+      expect(initial.summary).toContain("Synthetic timeline step");
+      const stored = await readSummary();
+      expect(stored.summary).toBe(initial.summary);
+      expect(Number(stored.through)).toBeGreaterThanOrEqual(8);
+      const budget = getConfig().CHAT_HISTORY_TOKENS;
+      expect(estimateTokens(stored.summary)).toBeLessThanOrEqual(budget - Math.floor(budget * 0.75));
+
+      await finishChat({
+        conversationId, requestId, assistantMessageId: initial.assistantMessageId, status: "complete",
+        answerKind: "general", parts: [{ type: "text", text: "The timeline continues with an update." }],
+      });
+      const followupId = randomUUID();
+      const followup = await reserveChat({
+        workspaceId, userId, conversationId, requestId: followupId, text: "What did you mention last?",
+      });
+      expect(followup.history.at(-1)?.parts[0]).toMatchObject({ text: "The timeline continues with an update." });
+      const advanced = await readSummary();
+      expect(Number(advanced.through)).toBeGreaterThan(Number(stored.through));
+      expect(advanced.summary).toBe(followup.summary);
+      expect((await getConversation(workspaceId, userId, conversationId)).messages).toHaveLength(36);
     } finally {
       await removeFixtureWorkspace(pool, fixture);
     }

@@ -3,7 +3,9 @@ import {
   text, timestamp, unique, uuid, vector,
 } from "drizzle-orm/pg-core";
 import type { UIMessage } from "ai";
-import { intelligenceModes } from "../../lib/contracts";
+import { intelligenceModes, type TurnSelection } from "../../lib/contracts";
+import type { FileSourceType } from "../../lib/source-types";
+import type { ExtractedPage } from "../chunking";
 
 const time = (name: string) => timestamp(name, { withTimezone: true, mode: "date" });
 
@@ -34,7 +36,11 @@ export const documents = pgTable("documents", {
   id: uuid("id").defaultRandom().primaryKey(),
   workspaceId: uuid("workspace_id").notNull().references(() => workspaces.id, { onDelete: "cascade" }),
   name: text("name").notNull(),
-  mime: text("mime", { enum: ["application/pdf", "text/plain", "text/markdown"] }).notNull(),
+  mime: text("mime", {
+    enum: ["application/pdf", "text/plain", "text/markdown", "text/csv", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+  }).notNull(),
+  sourceType: text("source_type", { enum: ["pdf", "text", "markdown", "docx", "csv", "note", "pasted_text"] }).notNull().default("text"),
+  extractedText: text("extracted_text"),
   bytes: integer("bytes").notNull(),
   sha256: text("sha256").notNull(),
   storageKey: uuid("storage_key").notNull().unique(),
@@ -46,7 +52,25 @@ export const documents = pgTable("documents", {
   errorMessage: text("error_message"),
   createdAt: time("created_at").notNull().defaultNow(),
   updatedAt: time("updated_at").notNull().defaultNow(),
-}, (table) => [unique().on(table.workspaceId, table.sha256), unique().on(table.workspaceId, table.id)]);
+}, (table) => [unique().on(table.workspaceId, table.sha256, table.sourceType), unique().on(table.workspaceId, table.id)]);
+
+export const temporaryAttachments = pgTable("temporary_attachments", {
+  id: uuid("id").defaultRandom().primaryKey(),
+  workspaceId: uuid("workspace_id").notNull(),
+  ownerId: uuid("owner_id").notNull(),
+  name: text("name").notNull(),
+  mime: text("mime").notNull(),
+  sourceType: text("source_type").$type<FileSourceType>().notNull(),
+  bytes: integer("bytes").notNull(),
+  sections: jsonb("sections").$type<ExtractedPage[]>().notNull(),
+  createdAt: time("created_at").notNull().defaultNow(),
+  expiresAt: time("expires_at").notNull(),
+}, (table) => [
+  foreignKey({
+    columns: [table.workspaceId, table.ownerId],
+    foreignColumns: [workspaceMembers.workspaceId, workspaceMembers.userId],
+  }).onDelete("cascade"),
+]);
 
 export const ingestionRuns = pgTable("ingestion_runs", {
   id: uuid("id").defaultRandom().primaryKey(),
@@ -93,6 +117,8 @@ export const conversations = pgTable("conversations", {
   title: text("title").notNull(),
   mode: text("mode", { enum: intelligenceModes }).notNull().default("auto"),
   documentIds: uuid("document_ids").array(),
+  collectionIds: uuid("collection_ids").array().notNull().default([]),
+  archivedAt: time("archived_at"),
   createdAt: time("created_at").notNull().defaultNow(),
   updatedAt: time("updated_at").notNull().defaultNow(),
 }, (table) => [
@@ -114,12 +140,25 @@ export const messages = pgTable("messages", {
   parts: jsonb("parts").$type<UIMessage["parts"]>().notNull(),
   mode: text("intelligence_mode", { enum: intelligenceModes }),
   answerKind: text("answer_kind", { enum: ["general", "grounded", "abstained"] }),
+  knowledgeSelection: jsonb("knowledge_selection").$type<TurnSelection>(),
   usage: jsonb("usage"),
   createdAt: time("created_at").notNull().defaultNow(),
 }, (table) => [
   unique().on(table.conversationId, table.sequence),
   unique().on(table.conversationId, table.requestId, table.role),
   unique().on(table.workspaceId, table.id),
+  foreignKey({
+    columns: [table.workspaceId, table.conversationId],
+    foreignColumns: [conversations.workspaceId, conversations.id],
+  }).onDelete("cascade"),
+]);
+
+export const conversationSummaries = pgTable("conversation_summaries", {
+  conversationId: uuid("conversation_id").primaryKey(),
+  workspaceId: uuid("workspace_id").notNull(),
+  throughSequence: bigint("through_sequence", { mode: "bigint" }).notNull(),
+  summary: text("summary").notNull(),
+}, (table) => [
   foreignKey({
     columns: [table.workspaceId, table.conversationId],
     foreignColumns: [conversations.workspaceId, conversations.id],

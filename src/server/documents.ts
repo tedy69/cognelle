@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { writtenSourceCharacterLimit, type SourceType, type WrittenSourceType } from "../lib/source-types";
 import { getConfig } from "./config";
 import { getPool, transaction } from "./db";
 import { AppError, missing } from "./errors";
@@ -14,6 +15,7 @@ export type DocumentPublic = {
   id: string;
   name: string;
   mime: DocumentMime;
+  sourceType: SourceType;
   bytes: number;
   status: DocumentStatus;
   pages: number | null;
@@ -27,7 +29,7 @@ export type DocumentPublic = {
 type DocumentRow = DocumentPublic & { storageKey: string };
 
 const documentQuery = `
-  SELECT d.id, d.name, d.mime, d.bytes, d.status, d.pages,
+  SELECT d.id, d.name, d.mime, d.source_type AS "sourceType", d.bytes, d.status, d.pages,
     coalesce(r.stage,'queued') AS stage, r.progress, d.storage_key AS "storageKey",
     d.error_code AS "errorCode", d.error_message AS "errorMessage",
     d.created_at AS "createdAt", d.updated_at AS "updatedAt"
@@ -73,16 +75,16 @@ async function discardFileIfUnreferenced(storageKey: string) {
   }
 }
 
-export async function importDocument(workspaceId: string, upload: DocumentUpload) {
+export async function importDocument(workspaceId: string, upload: DocumentUpload, sourceType?: WrittenSourceType) {
   await initializeQueue();
-  const file = await writeDocument(upload);
+  const file = await writeDocument(upload, sourceType);
   try {
     const outcome = await transaction(async (client) => {
       const locked = await client.query("SELECT id FROM workspaces WHERE id=$1 FOR UPDATE", [workspaceId]);
       if (!locked.rowCount) throw missing("Workspace");
       const existing = await client.query<{ id: string }>(
-        "SELECT id FROM documents WHERE workspace_id=$1 AND sha256=$2",
-        [workspaceId, file.sha256],
+        "SELECT id FROM documents WHERE workspace_id=$1 AND sha256=$2 AND source_type=$3",
+        [workspaceId, file.sha256, file.sourceType],
       );
       if (existing.rows[0]) return { id: existing.rows[0].id, duplicate: true };
       const count = await client.query<{ count: number }>(
@@ -92,9 +94,9 @@ export async function importDocument(workspaceId: string, upload: DocumentUpload
         throw new AppError("DOCUMENT_LIMIT", "Remove a document before importing another.", 409);
       }
       const { rows: [created] } = await client.query<{ id: string }>(`
-        INSERT INTO documents(workspace_id,name,mime,bytes,sha256,storage_key,status)
-        VALUES($1,$2,$3,$4,$5,$6,'queued') RETURNING id
-      `, [workspaceId, file.name, file.mime, file.bytes, file.sha256, file.storageKey]);
+        INSERT INTO documents(workspace_id,name,mime,bytes,sha256,storage_key,source_type,status)
+        VALUES($1,$2,$3,$4,$5,$6,$7,'queued') RETURNING id
+      `, [workspaceId, file.name, file.mime, file.bytes, file.sha256, file.storageKey, file.sourceType]);
       const { rows: [run] } = await client.query<{ id: string }>(`
         INSERT INTO ingestion_runs(workspace_id,document_id,version,stage)
         VALUES($1,$2,1,'queued') RETURNING id
@@ -108,6 +110,27 @@ export async function importDocument(workspaceId: string, upload: DocumentUpload
     await discardFileIfUnreferenced(file.storageKey);
     throw error;
   }
+}
+
+export function importTextSource(
+  workspaceId: string, { sourceType, name, text }: { sourceType: WrittenSourceType; name: string; text: string },
+) {
+  if (text.length > writtenSourceCharacterLimit) {
+    throw new AppError("TEXT_LIMIT", "Enter up to 100,000 characters.", 413);
+  }
+  return importDocument(workspaceId, { name, stream: new Blob([text]).stream() }, sourceType);
+}
+
+export async function readExtractedDocument(workspaceId: string, documentId: string) {
+  const { rows: [document] } = await getPool().query<{ text: string | null }>(
+    "SELECT extracted_text AS text FROM documents WHERE workspace_id=$1 AND id=$2",
+    [workspaceId, documentId],
+  );
+  if (!document) throw missing("Document");
+  if (document.text === null) {
+    throw new AppError("PREVIEW_UNAVAILABLE", "The text preview becomes available after the source is indexed.", 409);
+  }
+  return document.text;
 }
 
 export async function readDocument(workspaceId: string, documentId: string, range?: { start: number; end: number }) {

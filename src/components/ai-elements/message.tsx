@@ -1,6 +1,9 @@
 "use client";
 
 import { memo, useMemo } from "react";
+import { code } from "@streamdown/code";
+import { math } from "@streamdown/math";
+import "katex/dist/katex.min.css";
 import { defaultRemarkPlugins, Streamdown, type StreamdownProps } from "streamdown";
 import type { Citation } from "@/lib/contracts";
 
@@ -36,6 +39,7 @@ function remarkCitations() {
 
 const plainMarkdownPlugins = Object.values(defaultRemarkPlugins);
 const remarkPlugins = [...plainMarkdownPlugins, remarkCitations];
+const plugins = { code, math };
 const controls = { code: { copy: true, download: false }, table: { copy: true, download: false } };
 const urlTransform: StreamdownProps["urlTransform"] = (url, key) => {
   if (key !== "href") return "";
@@ -77,7 +81,7 @@ export const MessageResponse = memo(function MessageResponse({
     img: ({ alt }) => alt ? <span className="metadata">{alt}</span> : null,
   }), [allowCitations, citations, onSource, selectedChunkId]);
 
-  return <Streamdown className="response-markdown" components={components} skipHtml
+  return <Streamdown className="response-markdown" components={components} plugins={plugins} skipHtml
     isAnimating={streaming} mode="streaming" parseIncompleteMarkdown={streaming}
     remarkPlugins={allowCitations ? remarkPlugins : plainMarkdownPlugins} urlTransform={urlTransform} controls={controls}>{text}</Streamdown>;
 });

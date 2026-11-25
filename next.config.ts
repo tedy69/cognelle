@@ -5,6 +5,13 @@ const config: NextConfig = {
   poweredByHeader: false,
   devIndicators: false,
   serverExternalPackages: ["pg", "pg-boss", "pino", "unpdf"],
+  outputFileTracingIncludes: {
+    "/api/attachments": [
+      "./src/worker/parse-source.mjs",
+      "./node_modules/{unpdf,yauzl,sax,csv-parse}",
+      "./node_modules/.pnpm/{unpdf@*,yauzl@*,sax@*,csv-parse@*,pend@*}/**/*",
+    ],
+  },
   async headers() {
     return [{
       source: "/:path*",

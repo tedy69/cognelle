@@ -3,18 +3,23 @@ import { mkdir, open, readdir, stat, unlink } from "node:fs/promises";
 import { extname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { z } from "zod";
+import type { FileSourceType, WrittenSourceType } from "../lib/source-types";
 import { getConfig } from "./config";
 import { AppError } from "./errors";
 
-const signature = Buffer.from("%PDF-");
-const mimeByExtension = new Map([
-  [".pdf", "application/pdf"],
-  [".txt", "text/plain"],
-  [".md", "text/markdown"],
-  [".markdown", "text/markdown"],
-] as const);
+const pdfSignature = Buffer.from("%PDF-");
+const zipSignature = Buffer.from([0x50, 0x4b, 0x03, 0x04]);
+export const docxMime = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+export type DocumentMime = "application/pdf" | "text/plain" | "text/markdown" | "text/csv" | typeof docxMime;
+const formats = new Map<string, { mime: DocumentMime; sourceType: FileSourceType }>([
+  [".pdf", { mime: "application/pdf", sourceType: "pdf" }],
+  [".txt", { mime: "text/plain", sourceType: "text" }],
+  [".md", { mime: "text/markdown", sourceType: "markdown" }],
+  [".markdown", { mime: "text/markdown", sourceType: "markdown" }],
+  [".docx", { mime: docxMime, sourceType: "docx" }],
+  [".csv", { mime: "text/csv", sourceType: "csv" }],
+]);
 
-export type DocumentMime = "application/pdf" | "text/plain" | "text/markdown";
 export type DocumentUpload = { name: string; stream: ReadableStream<Uint8Array> };
 
 function storageRoot() {
@@ -26,27 +31,34 @@ export function storagePath(key: string) {
   return join(storageRoot(), key);
 }
 
-export function validateFilename(fileName: string): { name: string; mime: DocumentMime } {
+function validateSourceName(fileName: string) {
   const name = fileName.normalize("NFC").trim();
   const unsafeCharacters = /[\u0000-\u001F\u007F-\u009F\u202A-\u202E\u2066-\u2069/\\]/u;
   if (!name || [...name].length > 200 || /^[. ]+$/u.test(name) || unsafeCharacters.test(name)) {
-    throw new AppError("INVALID_FILENAME", "Choose a file with a valid name of up to 200 characters.", 400);
+    throw new AppError("INVALID_FILENAME", "Enter a valid name of up to 200 characters.", 400);
   }
-  const extension = extname(name).toLowerCase();
-  const entry = [...mimeByExtension.entries()].find(([key]) => key === extension);
-  if (!entry) throw new AppError("UNSUPPORTED_TYPE", "Import a PDF, TXT, or Markdown file.", 415);
-  return { name, mime: entry[1] };
+  return name;
 }
 
-export async function writeDocument(upload: DocumentUpload) {
-  const { name, mime } = validateFilename(upload.name);
+export function validateFilename(fileName: string) {
+  const name = validateSourceName(fileName);
+  const format = formats.get(extname(name).toLowerCase());
+  if (!format) throw new AppError("UNSUPPORTED_TYPE", "Choose a PDF, TXT, Markdown, DOCX, or CSV file.", 415);
+  return { name, ...format };
+}
+
+export async function writeDocument<T extends WrittenSourceType = never>(upload: DocumentUpload, kind?: T) {
+  const { name, mime, sourceType } = kind
+    ? { name: validateSourceName(upload.name), mime: "text/plain" as const, sourceType: kind }
+    : validateFilename(upload.name);
   await mkdir(storageRoot(), { recursive: true, mode: 0o700 });
   const storageKey = randomUUID();
   const path = storagePath(storageKey);
   const file = await open(path, "wx", 0o600);
   const reader = upload.stream.getReader();
   const hash = createHash("sha256");
-  const decoder = mime === "application/pdf" ? null : new TextDecoder("utf-8", { fatal: true });
+  const binarySignature = mime === "application/pdf" ? pdfSignature : mime === docxMime ? zipSignature : null;
+  const decoder = binarySignature ? null : new TextDecoder("utf-8", { fatal: true });
   let written = 0;
   let signatureBytes = Buffer.alloc(0);
   let hasText = false;
@@ -67,8 +79,8 @@ export async function writeDocument(upload: DocumentUpload) {
       if (written > getConfig().MAX_UPLOAD_BYTES) {
         throw new AppError("FILE_TOO_LARGE", "This file exceeds the configured upload limit.", 413);
       }
-      if (signatureBytes.length < signature.length) {
-        signatureBytes = Buffer.concat([signatureBytes, value.subarray(0, signature.length - signatureBytes.length)]);
+      if (signatureBytes.length < pdfSignature.length) {
+        signatureBytes = Buffer.concat([signatureBytes, value.subarray(0, pdfSignature.length - signatureBytes.length)]);
       }
       if (decoder) verifyText(value);
       hash.update(value);
@@ -81,11 +93,14 @@ export async function writeDocument(upload: DocumentUpload) {
     }
     if (decoder) verifyText();
     if (!written || (decoder && !hasText)) throw new AppError("EMPTY_FILE", "This file contains no text.", 415);
-    if ((mime === "application/pdf") !== signatureBytes.equals(signature)) {
+    const matches = binarySignature
+      ? signatureBytes.subarray(0, binarySignature.length).equals(binarySignature)
+      : !signatureBytes.equals(pdfSignature);
+    if (!matches) {
       throw new AppError("TYPE_MISMATCH", "The file contents do not match its extension.", 415);
     }
     await file.sync();
-    return { name, mime, storageKey, bytes: written, sha256: hash.digest("hex") };
+    return { name, mime, sourceType, storageKey, bytes: written, sha256: hash.digest("hex") };
   } catch (error) {
     await reader.cancel().catch(() => {});
     await file.close().catch(() => {});

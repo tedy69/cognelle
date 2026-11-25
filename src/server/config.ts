@@ -19,7 +19,16 @@ const schema = z.object({
   MAX_DOCUMENTS_PER_WORKSPACE: integer(10, 1, 250),
   DAILY_MESSAGE_LIMIT: integer(20, 1, 1000),
   DAILY_EMBEDDING_LIMIT: integer(1000, 1, 100000),
+  CHAT_HISTORY_TOKENS: integer(3200, 256, 12000),
+  CHAT_OUTPUT_TOKENS: integer(1400, 256, 6000),
+  RAG_VECTOR_SEARCH: z.enum(["exact", "hnsw"]).default("exact"),
+  RAG_CHUNK_TOKENS: integer(512, 128, 2048),
+  RAG_CHUNK_OVERLAP_TOKENS: integer(64, 0, 256),
+  RAG_CANDIDATES: integer(20, 5, 50),
+  RAG_CONTEXT_CHUNKS: integer(5, 1, 8),
   WORKER_CONCURRENCY: integer(1, 1, 4),
+}).refine((values) => values.RAG_CHUNK_OVERLAP_TOKENS < values.RAG_CHUNK_TOKENS, {
+  path: ["RAG_CHUNK_OVERLAP_TOKENS"],
 });
 
 type Config = z.infer<typeof schema>;

@@ -24,11 +24,16 @@ export function retrievalSignals(text: string) {
 }
 
 export function mentionsKnowledge(text: string) {
-  return /\.(?:pdf|md|markdown|txt)\b/iu.test(text)
+  return /\.(?:pdf|md|markdown|txt|docx|csv)\b/iu.test(text)
     || /\b(?:my|our|the|these|those|this|selected|uploaded|attached|indexed)\s+(?:(?:selected|uploaded|attached|indexed)\s+)?(?:documents?|sources?|notes|files?|knowledge base|library)\b/iu.test(text)
     || /\b(?:from|using|in|according to|based on|cite|summarize)\s+(?:available\s+)?(?:documents?|sources?|notes|files?|knowledge base)\b/iu.test(text)
+    || /\b(?:according to|based on|from|using|cite|summari[sz]e|what (?:does|do|did))\s+(?:my|our|the|this|that|these|those)\s+(?:[\p{L}\p{N}][\p{L}\p{N}_.-]*\s+){1,6}(?:documents?|notes?|files?|pdfs?|spreadsheets?)\b/iu.test(text)
     || /\b(?:dokumen|berkas|catatan|sumber|pustaka)\s+(?:saya|kami|ini|itu|yang|tersebut)\b/iu.test(text)
     || /\b(?:dari|menurut|berdasarkan|ringkas)\s+(?:dokumen|berkas|catatan|sumber|pustaka)\b/iu.test(text);
+}
+
+export function isClearlyGeneral(text: string) {
+  return /^(?:(?:hi|hello|hey|good (?:morning|evening)|thanks|halo|hai|terima kasih)[\s!,.]*$|(?:please\s+)?(?:tell me a joke|write (?:me )?(?:a |an )?(?:poem|story)|translate\b|brainstorm\b|what is \d+\s*[-+*/]))/iu.test(text.trim());
 }
 
 export async function shouldRetrieve(
@@ -38,7 +43,9 @@ export async function shouldRetrieve(
 ) {
   const { mode, documentIds } = preferences;
   if (mode === "general" || documentIds?.length === 0) return false;
-  if (mode === "knowledge" || documentIds?.length || mentionsKnowledge(question)) return true;
+  if (mode === "knowledge" || mentionsKnowledge(question)) return true;
+  if (isClearlyGeneral(question)) return false;
+  if (documentIds?.length) return true;
   const { terms, identifiers } = retrievalSignals(question);
   return hasKnowledgeMatch(workspaceId, documentIds, terms, identifiers);
 }

@@ -22,7 +22,7 @@ export async function runEvaluation(provider: "test" | "gemini") {
   const { retrieve } = await import("../../src/server/retrieval");
   const { getChatModel } = await import("../../src/server/ai");
   const { serializeChunk } = await import("../../src/server/http/retrieval");
-  const { GROUNDING_INSTRUCTIONS, NO_EVIDENCE, generationPrompt, citedSources } = await import("../../src/server/http/grounding");
+  const { GROUNDING_INSTRUCTIONS, NO_EVIDENCE, generationPrompt, citedSources, groundedParagraph } = await import("../../src/server/http/grounding");
   const pool = getPool();
   const evaluationQueries: EvaluationQuery[] = provider === "test" || process.env.COGNELLE_LIVE_FULL === "true"
     ? queries
@@ -81,7 +81,9 @@ export async function runEvaluation(provider: "test" | "gemini") {
           maxRetries: 0,
           abortSignal: AbortSignal.timeout(75_000),
         });
-        answer = await generation.text;
+        answer = (await generation.text).split(/\n[\t \r]*\n/u)
+          .flatMap((paragraph) => groundedParagraph(paragraph, sources)?.text ?? [])
+          .join("\n\n") || NO_EVIDENCE;
         generationMs = Math.round(performance.now() - started);
       }
       const cited = citedSources(answer, sources).map(({ documentId }) => ids.get(documentId) ?? "unmapped");

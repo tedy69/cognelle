@@ -1,16 +1,17 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowUpRight, ChevronDown, FlaskConical, Play, Square } from "lucide-react";
+import { ChevronDown, FlaskConical, PanelRightOpen, PenLine, Play, Square } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { ScopePicker } from "@/components/workspace/scope-picker";
+import { MessageResponse } from "@/components/ai-elements/message";
+import { ScopePicker, scopedReadyCount } from "@/components/workspace/scope-picker";
 import { errorText, json, request } from "@/components/workspace/client-api";
-import type { DocumentItem, RetrievalChunk, RetrievalRequest, RetrievalResult, Strategy } from "@/lib/contracts";
+import type { Citation, CollectionItem, DocumentItem, RetrievalChunk, RetrievalRequest, RetrievalResult, Strategy } from "@/lib/contracts";
 
 const strategies = { semantic: "Semantic", keyword: "Keyword", hybrid: "Hybrid" } satisfies Record<Strategy, string>;
 
 const explanations: Record<Strategy, string> = {
-  semantic: "Ranks active chunks by exact cosine similarity to the query embedding.",
+  semantic: "Ranks active chunks by cosine similarity to the query embedding.",
   keyword: "Ranks active chunks by PostgreSQL full-text relevance.",
   hybrid: "Combines semantic and keyword ranks with reciprocal rank fusion before selecting the context.",
 };
@@ -20,18 +21,23 @@ type RunState =
   | { state: "running" }
   | { state: "canceled" }
   | { state: "error"; message: string }
-  | { state: "ready"; results: RetrievalResult[] };
+  | { state: "ready"; query: string; results: RetrievalResult[] };
 
 export default function LabView({
-  api, documents, onInspect,
+  api, documents, collections, onInspect, onSource,
 }: {
   api: (path: string) => string;
   documents: DocumentItem[];
+  collections: CollectionItem[];
   onInspect: (chunk: RetrievalChunk) => void;
+  onSource: (citation: Citation) => void;
 }) {
   const [query, setQuery] = useState("");
   const [strategy, setStrategy] = useState<Strategy>("hybrid");
   const [scope, setScope] = useState<string[]>();
+  const [collectionScope, setCollectionScope] = useState<string[]>([]);
+  const [rewrite, setRewrite] = useState(false);
+  const [runVersion, setRunVersion] = useState(0);
   const [topK, setTopK] = useState(5);
   const [candidateCount, setCandidateCount] = useState(20);
   const [rrfK, setRrfK] = useState(60);
@@ -41,7 +47,7 @@ export default function LabView({
   const [lastCompare, setLastCompare] = useState(false);
   const controller = useRef<AbortController>(null);
   const running = run.state === "running";
-  const ready = documents.some(({ status, id }) => status === "ready" && (scope === undefined || scope.includes(id)));
+  const ready = scopedReadyCount(documents, collections, scope, collectionScope) > 0;
   const scopeIds = scope?.filter((id) => documents.some((document) => document.id === id && document.status === "ready"));
 
   useEffect(() => () => controller.current?.abort(), []);
@@ -53,7 +59,8 @@ export default function LabView({
     controller.current = active;
     setRun({ state: "running" });
     setLastCompare(compare);
-    const config = { query: query.trim(), documentIds: scopeIds, topK, candidateCount, rrfK, contextBudget };
+    const submitted = query.trim();
+    const config = { query: submitted, documentIds: scopeIds, collectionIds: collectionScope, rewrite, topK, candidateCount, rrfK, contextBudget };
     const modes: Strategy[] = compare ? ["semantic", "keyword", "hybrid"] : [strategy];
     try {
       const results = await Promise.all(modes.map((mode) => {
@@ -61,7 +68,10 @@ export default function LabView({
         if (mode !== "keyword" && minSimilarity !== "") input.minSimilarity = Number(minSimilarity);
         return request<RetrievalResult>(api("/api/retrieval"), { ...json("POST", input), signal: active.signal });
       }));
-      if (!active.signal.aborted) setRun({ state: "ready", results });
+      if (!active.signal.aborted) {
+        setRunVersion((previous) => previous + 1);
+        setRun({ state: "ready", query: submitted, results });
+      }
     } catch (error) {
       if (!active.signal.aborted) {
         active.abort();
@@ -94,7 +104,10 @@ export default function LabView({
               ))}
             </div>
           </fieldset>
-          <div className="lab-scope"><strong>Scope</strong><ScopePicker documents={documents} value={scope} onChange={setScope} /></div>
+          <div className="lab-scope"><strong>Scope</strong>
+            <ScopePicker documents={documents} collections={collections} value={scope} collectionIds={collectionScope}
+              onChange={(ids, collectionIds) => { setScope(ids); setCollectionScope(collectionIds); }} />
+          </div>
           <fieldset className="field">
             <legend>Top K</legend>
             <div className="range-field">
@@ -108,6 +121,10 @@ export default function LabView({
           <details className="advanced-settings">
             <summary><ChevronDown aria-hidden="true" /> Advanced settings</summary>
             <div className="advanced-fields">
+              <label className="lab-rewrite">
+                <input type="checkbox" checked={rewrite} onChange={({ target }) => setRewrite(target.checked)} />
+                Rewrite the retrieval query
+              </label>
               <label className="field">Candidates per strategy
                 <input type="number" min={1} max={50} value={candidateCount} required
                   onChange={({ target }) => setCandidateCount(target.valueAsNumber || 1)} />
@@ -152,31 +169,132 @@ export default function LabView({
           {run.state === "error" && (
             <p className="form-error" role="alert">{run.message} <button className="button-text" onClick={() => void execute(lastCompare)}>Try again</button></p>
           )}
-          {run.state === "ready" && run.results.map((result) => <Result key={result.strategy} result={result} onInspect={onInspect} />)}
+          {run.state === "ready" && run.results.map((result) => (
+            <Result key={`${runVersion}-${result.strategy}`} api={api} query={run.query} result={result}
+              onInspect={onInspect} onSource={onSource} />
+          ))}
         </section>
       </div>
     </section>
   );
 }
 
-function Result({ result, onInspect }: { result: RetrievalResult; onInspect: (chunk: RetrievalChunk) => void }) {
+type LabAnswer = {
+  text: string;
+  sources: Citation[];
+  context: Citation[];
+  tokenEstimate: number;
+  durationMs?: number;
+  usage?: { inputTokens?: number; outputTokens?: number };
+};
+
+function Result({ api, query, result, onInspect, onSource }: {
+  api: (path: string) => string;
+  query: string;
+  result: RetrievalResult;
+  onInspect: (chunk: RetrievalChunk) => void;
+  onSource: (citation: Citation) => void;
+}) {
   const { timings } = result;
+  const [excluded, setExcluded] = useState<string[]>([]);
+  const [pending, setPending] = useState(false);
+  const [answer, setAnswer] = useState<LabAnswer>();
+  const [error, setError] = useState("");
+  const controller = useRef<AbortController>(null);
+  const selected = result.chunks.filter(({ chunkId }) => !excluded.includes(chunkId));
+  const selectedTokens = selected.reduce((total, chunk) => total + chunk.tokenEstimate, 0);
+  const contextPassages = answer ? answer.context.map(({ chunkId, name, page, excerpt }) => ({
+    chunkId, name, page, text: excerpt,
+  })) : selected;
+
+  useEffect(() => () => controller.current?.abort(), []);
+
+  async function generate() {
+    if (!selected.length || pending) return;
+    const active = new AbortController();
+    controller.current = active;
+    setPending(true);
+    setError("");
+    setAnswer(undefined);
+    try {
+      const generated = await request<LabAnswer>(api("/api/retrieval/answer"), {
+        ...json("POST", { query, chunkIds: selected.map(({ chunkId }) => chunkId) }),
+        signal: active.signal,
+      });
+      if (!active.signal.aborted) setAnswer(generated);
+    } catch (failure) {
+      if (!active.signal.aborted) setError(errorText(failure));
+    } finally {
+      if (!active.signal.aborted) setPending(false);
+    }
+  }
+
   return (
     <section className="lab-run">
       <header>
         <div><h3>{strategies[result.strategy]}</h3><p className="metadata">{explanations[result.strategy]}</p></div>
         <span className="tabular elapsed">{Math.round(result.durationMs)} ms</span>
       </header>
+      {result.queryUsed && result.queryUsed !== query && <p className="lab-query-used metadata">Query used <strong>{result.queryUsed}</strong></p>}
       <div className="lab-stats metadata tabular">
-        <span>{result.chunks.length} selected</span>
+        <span>{selected.length} selected</span>
         {result.strategy !== "keyword" && <span>{result.semantic.length} semantic candidates</span>}
         {result.strategy !== "semantic" && <span>{result.keyword.length} keyword candidates</span>}
         <span>{result.tokenEstimate} estimated tokens</span>
       </div>
       {!result.chunks.length ? <p className="empty-run">No matching passages within the selected scope and budget.</p> : (
         <ol className="lab-chunks">
-          {result.chunks.map((chunk) => <Chunk key={chunk.chunkId} chunk={chunk} onInspect={onInspect} />)}
+          {result.chunks.map((chunk) => (
+            <Chunk key={chunk.chunkId} chunk={chunk} onInspect={onInspect} selected={!excluded.includes(chunk.chunkId)}
+              selectingDisabled={pending}
+              onSelect={(checked) => {
+                setAnswer(undefined);
+                setError("");
+                setExcluded((previous) => checked ? previous.filter((id) => id !== chunk.chunkId) : [...previous, chunk.chunkId]);
+              }} />
+          ))}
         </ol>
+      )}
+      {result.chunks.length > 0 && (
+        <div className="lab-context">
+          <details className="run-breakdown">
+            <summary>Assembled context</summary>
+            {contextPassages.length ? <>
+              <p className="metadata">
+                {answer ? `${answer.tokenEstimate} estimated context tokens` : `Selection preview · ${selectedTokens} estimated passage tokens`}
+              </p>
+              <ol className="lab-context-passages">
+                {contextPassages.map((chunk) => (
+                  <li key={chunk.chunkId}><strong>{chunk.name}{chunk.page ? ` · Page ${chunk.page}` : ""}</strong>
+                    <blockquote>{chunk.text}</blockquote></li>
+                ))}
+              </ol>
+            </> : <p className="metadata">
+              {answer ? "No passages were available for generation." : "Select passages to assemble context."}
+            </p>}
+          </details>
+          <div className="lab-answer-controls">
+            <Button disabled={!selected.length || pending} onClick={() => void generate()}><PenLine /> {pending ? "Generating answer…" : "Generate answer"}</Button>
+            {pending && <Button variant="ghost" onClick={() => {
+              controller.current?.abort();
+              setPending(false);
+            }}>Cancel</Button>}
+          </div>
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {answer && (
+            <section className="lab-generated-answer" aria-label="Generated answer">
+              <h4>Generated answer</h4>
+              <MessageResponse text={answer.text} citations={answer.sources} allowCitations streaming={false} onSource={onSource} />
+              {(answer.durationMs != null || answer.usage?.inputTokens != null || answer.usage?.outputTokens != null) && (
+                <dl className="lab-stats metadata tabular" aria-label="Generation metrics">
+                  {answer.durationMs != null && <div><dt>Generation</dt><dd>{Math.round(answer.durationMs)} ms</dd></div>}
+                  {answer.usage?.inputTokens != null && <div><dt>Input tokens</dt><dd>{answer.usage.inputTokens}</dd></div>}
+                  {answer.usage?.outputTokens != null && <div><dt>Output tokens</dt><dd>{answer.usage.outputTokens}</dd></div>}
+                </dl>
+              )}
+            </section>
+          )}
+        </div>
       )}
       <details className="run-breakdown">
         <summary>Branch rankings and timing</summary>
@@ -198,12 +316,23 @@ function Result({ result, onInspect }: { result: RetrievalResult; onInspect: (ch
   );
 }
 
-function Chunk({ chunk, onInspect }: { chunk: RetrievalChunk; onInspect: (chunk: RetrievalChunk) => void }) {
+function Chunk({ chunk, selected, selectingDisabled, onInspect, onSelect }: {
+  chunk: RetrievalChunk;
+  selected: boolean;
+  selectingDisabled: boolean;
+  onInspect: (chunk: RetrievalChunk) => void;
+  onSelect: (checked: boolean) => void;
+}) {
   return (
     <li className="lab-chunk">
       <div className="chunk-heading">
         <span className="chunk-rank" aria-label={`Rank ${chunk.rank}`}>{chunk.rank}</span>
-        <button className="chunk-title" onClick={() => onInspect(chunk)}>{chunk.name}{chunk.page ? ` · Page ${chunk.page}` : ""} <ArrowUpRight /></button>
+        <button className="chunk-title" onClick={() => onInspect(chunk)}>{chunk.name}{chunk.page ? ` · Page ${chunk.page}` : ""} <PanelRightOpen aria-hidden="true" /></button>
+        <label className="chunk-checkbox">
+          <input type="checkbox" checked={selected} disabled={selectingDisabled}
+            aria-label={`Include passage ${chunk.rank} from ${chunk.name}`}
+            onChange={({ target }) => onSelect(target.checked)} />
+        </label>
       </div>
       <p>{chunk.text}</p>
       <div className="lab-stats metadata tabular">

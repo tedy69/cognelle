@@ -19,7 +19,7 @@ Use semantic CSS variables consumed by Tailwind/shadcn; values below are initial
 | text-secondary | #50545E | #B4B8C2 | Secondary |
 | text-muted | #626773 | #999FAA | Metadata |
 | border | #D7DAE1 | #383B43 | Structural boundaries |
-| accent | #0066D6 | #69ADFF | Links/focus/selection |
+| accent | #0064D4 | #69ADFF | Links/focus/selection |
 | accent-solid | #0063CC | #0A64CE | Primary button, white label |
 | selection | #DCEBFF | #233C5C | Selected rows |
 | success | #217A47 | #65D49A | Ready |
@@ -51,18 +51,18 @@ Use three levels: opaque content, subtle sidebar/toolbar material, floating popo
 Desktop (>=1280px): left navigation 248px default (min 216, max 320), central flexible content min ~440px, optional right source inspector 340px (min 300, max 440). Toolbar 52px. App fills `100dvh`; each pane owns its scroll, not body; main content uses min-width:0/min-height:0. Sidebar collapses via toolbar and keyboard; inspector opens on source selection, never takes space when closed. Persist pane sizes locally, clamp to viewport, use keyboard-accessible resize handles or explicit size presets. At 1440px with inspector open central area ~852px. Main transcript centered max 760px with 24–32px padding.
 
 ```text
-Desktop — 1440px
+Desktop at 1440px
 ┌──────────────────┬────────────────────────────────────┬────────────────────┐
 │ Workspace     ▾  │ ☰  Conversation title          ⓘ │ Sources           ×│
 │ + New chat       ├────────────────────────────────────┼────────────────────┤
 │ Search     ⌘K    │                                    │ policy.pdf         │
-│                  │      User question                 │ Page 4 of 12       │
+│ Collections      │      User question                 │ Page 4 of 12       │
 │ Cognelle Ask     │                                    │ ┌────────────────┐ │
 │ Library          │      Knowledge answer              │ │ PDF page       │ │
 │ Cognelle Lab     │      Evidence and findings [1]     │ │                │ │
 │                  │      Source chips                  │ │                │ │
 │ Recent chats     │                                    │ └────────────────┘ │
-│ · Conversation   │                                    │ Retrieved excerpt  │
+│ Archived         │                                    │ Retrieved excerpt  │
 │ · Conversation   │   ┌────────────────────────────┐   │ Previous / next    │
 │                  │   │ Ask Cognelle                │   │                    │
 │ Settings/Profile │   │ ⊕  Auto ▾  3 sources Send ↑ │   │                    │
@@ -72,25 +72,29 @@ Tablet (768–1279): sidebar collapsible, inspector overlay/docked only if enoug
 
 ## 5. Navigation and screens
 ### Sidebar / toolbar
-Workspace switcher top (single-workspace flow still clear), prominent New chat button, Search (Cmd/Ctrl+K), Chat, Library, Retrieval Lab, recent conversations with contextual menu, footer profile/settings. Active row subtle blue fill, no large card treatment. Label icons; collapse long names with accessible full text. Toolbar has sidebar toggle, breadcrumb/title, relevant context actions, inspector toggle. Use hover hints for unlabeled desktop controls; no fake traffic lights. Search opens Spotlight-inspired dialog with grouped actual conversation/document matches, keyboard arrows and Enter, Escape returns focus. If global search deferred, label accurately and implement basic name search, not inert UI.
+Place the workspace switcher and **New chat** at the top. Include Quick Search, Cognelle Ask, Library, Collections, Cognelle Lab, recent conversations, Archived, and the settings footer. Use the conversation menu for rename, archive, restore, and delete. Give the active row a subtle blue fill. Retain accessible names for truncated titles and icon controls. Keep the toolbar focused on navigation, the active title, and contextual actions. Quick Search shows conversation and document name matches. Support arrow keys and Enter, and restore focus on Escape.
 
 ### Chat
-The empty state opens with **Ask Cognelle** and “Ask a general question or find answers in your documents.” Show three concise prompts suited to the selected mode. General prompts work with an empty Library. In Knowledge, show the inline hint “Knowledge needs ready sources to support an answer.” Keep send available so the conversation can show an explicit insufficient-evidence response.
+The empty state opens with **What are you curious about?** and “Ask anything or explore your knowledge.” Keep the composer available with an empty Library. Show concise prompts suited to the selected mode. Knowledge can show an inline hint when it has no ready sources and still accept a question to provide an insufficient-evidence response.
 
-In the transcript, align user bubbles to the right with a subdued neutral fill and place assistant text on the flat reading surface. Use the saved turn outcome for the compact **General answer**, **Knowledge answer**, or **Insufficient evidence** label. Grounded turns show numbered inline buttons and source chips. Show copy, retry, and stop controls with accessible labels. Use AI Elements and Streamdown to render Markdown headings, lists, links, copyable code, and tables. Enable math when configured. Preserve selection while tokens arrive and follow the bottom only when the user is near it. Otherwise show a jump control.
+In the transcript, align user bubbles to the right with a subdued neutral fill and place assistant text on the flat reading surface. Use the saved turn outcome for the compact **General answer**, **Knowledge answer**, or **Insufficient evidence** label. Show search and review progress when retrieval runs. Grounded turns show numbered inline buttons and source chips. Show copy, regenerate, and stop controls with accessible labels. Use AI Elements and Streamdown for Markdown, tables, syntax-highlighted copyable code, and KaTeX math. Preserve selection while tokens arrive and follow the bottom only when the user is near it. Otherwise show a jump control.
 
-Use a compact composer with an 18px rounded solid surface, a thin border, and a modest shadow. The first row is the **Ask Cognelle** textarea. It grows to 160px and then scrolls within the control. The lower row has the attachment control, a small **Auto**, **General**, or **Knowledge** menu, the source scope when applicable, and **Send** or **Stop** at the right edge. New conversations start in Auto. General shows the mode menu and send controls. Auto and Knowledge expose all ready sources or an explicit selection, including zero sources. Show the actual selection and indicate unavailable or queued documents where relevant. Restore mode and scope when returning to a conversation. Keep the controls within the composer and usable at 320px.
+Use a compact composer with an 18px rounded solid surface, a thin border, and a modest shadow. The **Ask Cognelle** textarea grows to 160px and then scrolls within the control. The lower row has the attachment menu, a small **Auto**, **General**, or **Knowledge** menu, the source scope when applicable, and **Send** or **Stop** at the right edge. New conversations start in Auto. In Auto and Knowledge, the scope picker includes all ready sources, individual sources, and collections. An explicit empty scope is available. Restore mode and scope when returning to a conversation. Keep the controls within the composer and usable at 320px.
+
+Use **Attach to conversation** for temporary files in Auto and General. Show them as removable filename chips above the controls. Use **Import to Library** for files intended for indexing. Explain the temporary expiry in the attachment dialog. A Library import follows the indexing status of the source.
+
+Archived conversations are readable and can be restored from the sidebar or their transcript. Show the restore action in place of the composer while archived.
 
 Enter sends, Shift+Enter adds a line, and composition remains available for IME input. Give mobile users a visible send button. Surface rate limits and failures near the composer and preserve the input on failure.
 
 ### Sources
-Header with filename, close, page indicator, optional download if authorized. PDF rendered at fit-width with zoom, page nav, responsive scroll. On citation click navigate to exact page and show supporting excerpt and chunk metadata. Highlight in PDF only if coordinate mapping actually exists; otherwise highlight excerpt separately, never approximate bounding boxes. TXT/MD preview as plain safe text or sanitized Markdown, locate offsets when valid. Show citation number, source title, excerpt, page and retrieval metadata where meaningful. Deleted source gets explicit unavailable state. Desktop panel can remain open across messages; mobile sheet supports close, drag affordance only if real gesture implemented, accessible focus restoration.
+Show the filename, close control, authorized download, and page indicator where relevant. PDF renders fit to width with page navigation. A citation opens the exact PDF page with its supporting excerpt separately. Text, Markdown, DOCX, CSV, notes, and pasted content have safe text previews. Use extracted offsets to locate passages where available. Show an unavailable state for deleted sources. The desktop panel can remain open across messages. On mobile, use a dismissible sheet with focus restoration.
 
 ### Library
-macOS Finder-inspired content list with title, type icon, status, pages, size, modified time, contextual actions. Toolbar Import, search, filter, list density optional. Prefer table/list rather than grid of decorative cards. Desktop columns collapse to title/status on mobile; row opens detail. Drop zone on empty state or explicit upload modal, not permanently oversized. Upload feedback shows queued/extracting/splitting/embedding/ready/failed stages derived from server. Use indeterminate progress when no count known. Failed row retry and human-readable error. Delete confirmation names document and explains citation impact; destructive button red only here. Bulk actions optional only if fully implemented.
+Use a Finder-inspired content list with title, type, status, pages, size, modified date, and contextual actions. The Library toolbar includes search, filters, and an import menu for files, **New note**, and **Paste text**. Columns collapse on mobile, and a row opens its preview. Show actual indexing stages. A failed source offers a readable error and retry. The delete confirmation names the document and explains its effect on citations. Collections has its own directory and a member picker. Deleting a collection keeps its documents in the Library.
 
 ### Cognelle Lab
-Desktop: query/config rail (280–320px) and results pane. Mobile: stacked config and results, advanced settings collapsible. Controls: strategy segmented switch (Semantic/Keyword/Hybrid), scope, top K slider with accessible numeric input, candidate count, optional similarity threshold clearly semantic-only; advanced RRF k/context budget. Compare runs using same query/scope. Show actual duration, candidates and final chunks; list cards compact with rank, filename/page, excerpt and branch-specific score label. RRF scores not percentages. Display token estimates explicitly as estimates. Show retrieval path and ranking explanation based on actual data. Empty state instructs query; loading skeleton; error and retry; cancel stale requests. No simulated dashboards. Optional answer generation separate from retrieval run; no automatic expensive calls while dragging sliders.
+Use a query and configuration rail on desktop and stack controls above results on mobile. Compare Semantic, Keyword, and Hybrid with the same query and scope. Show the submitted and rewritten query when rewriting is enabled. Provide document and collection scope, candidate count, top K, RRF k, context budget, and semantic similarity controls. Show measured duration, rank, source and page, passage, and branch-specific score. Label token estimates clearly. Let users review assembled context and explicitly generate a separate answer. Include empty, pending, error, and canceled states.
 
 ### Settings / authentication
 iOS grouped settings style: account, workspace, appearance (System/Light/Dark), usage and data handling. Simple rows with labels, values and disclosure controls. No fake paid plan or model health indicators. Usage based on server quotas and real recorded events. Explain cloud processing and source deletion. Sign-in simple centered form, proper autofill, labels, errors, no fake social auth. No publicly exposed signup by default unless configured.

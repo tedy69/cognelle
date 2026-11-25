@@ -2,12 +2,13 @@
 
 **Knowledge, thoughtfully connected.** Your personal intelligence workspace.
 
-Cognelle is a self-hosted AI knowledge workspace for everyday conversations and questions about your documents. Chat with an empty Library, or import PDFs and text to search your material, inspect cited passages, and compare retrieval strategies in Cognelle Lab.
+Cognelle is a self-hosted AI intelligence workspace that combines everyday chat with personal knowledge retrieval. Start chatting with an empty Library. Import sources when you want to search and cite your own material.
 
-- **Cognelle Ask** saves conversation history, chat mode, and source selection. Use **Auto** to route each question, **General** for ordinary chat without searching the Library, or **Knowledge** to require cited evidence from your sources.
-- **Library and Collections** manage PDF, UTF-8 TXT, and Markdown files, indexing status, and document groups.
+- **Cognelle Ask** supports Auto, General, and Knowledge modes. Auto uses a bounded search tool when a question needs Library evidence. General answers directly. Knowledge requires cited support. Conversation history, mode, and source choices persist. Archive a conversation to move it out of recents, and restore it when you want to continue.
+- **Temporary attachments** let you share files with a question in Auto or General. Their extracted text expires after 24 hours. Use Library import to index a file.
+- **Library and Collections** manage PDF, UTF-8 TXT, Markdown, DOCX, CSV, notes, and pasted text. Scope a question to individual sources, one or more collections, or all ready sources.
 - **Sources** opens the cited PDF page or text passage alongside the answer.
-- **Cognelle Lab** surfaces exact vector and keyword rankings, reciprocal rank fusion, and context estimates.
+- **Cognelle Lab** compares semantic, keyword, and hybrid retrieval, displays rankings and timings, and can generate an answer from a chosen context.
 - **Quick Search** searches conversation and document names. **Intelligence** shows model configuration and recorded usage.
 
 ## Run with Docker Compose
@@ -22,7 +23,7 @@ Requires Docker Engine with the Compose plugin. Generate independent values with
 
 For a host installation, point `.env` at PostgreSQL 17 with pgvector, set the app URLs to the host dev origin, then run `pnpm install --frozen-lockfile`, `pnpm db:migrate` and `pnpm user:create`. Run `pnpm worker` and `pnpm dev` in separate terminals. For a standalone host build, run `pnpm build` then `pnpm start`, with `PORT` and the app URLs set to the same origin.
 
-Production configuration, proxy setup, backup, restore, and model guidance are in [the operations runbook](docs/runbook.md). See [architecture](docs/architecture.md) for indexing, retrieval, persistence and privacy, and [design.md](design.md) for the UI contract.
+See the [operations runbook](docs/runbook.md) for production configuration, backups, and model guidance. [Architecture](docs/architecture.md) covers ingestion, retrieval, and conversation memory. [Database](docs/database.md) describes migrations and retention. [Design](design.md) records the UI contract.
 
 ## Checks
 
@@ -37,6 +38,6 @@ docker compose --env-file .env.example config --quiet
 
 Database integration, browser, evaluation, and optional Gemini checks need environment-specific fixtures. See [test setup](docs/testing.md), the [verification report](docs/verification.md), and the [retrieval evaluation](docs/evaluation.md).
 
-Gemini receives questions and bounded conversation context for answer generation. Document indexing sends extracted passages for embedding. Knowledge and source-aware Auto turns can send retrieval queries and selected passages. Confirm the handling terms for your account before importing sensitive material. The deterministic test provider is intended for reproducible tests.
+Gemini receives questions and bounded conversation context for answer generation. Source-aware turns can also send retrieval queries and selected passages, and Auto or General can include excerpts of files attached to the current question. Indexing sends extracted document text to the embedding API. Confirm the handling terms for your account before using sensitive material.
 
 Cognelle is MIT-licensed. See [LICENSE](LICENSE).

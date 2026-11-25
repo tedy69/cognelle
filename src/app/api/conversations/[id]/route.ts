@@ -2,7 +2,7 @@ import { z } from "zod";
 import { deleteConversation, getConversation, updateConversation } from "@/server/conversations";
 import { api, conversationSettings, json, readJson, routeId, workspaceAccess, type IdRoute } from "@/server/http/request";
 
-const changesInput = z.object({ title: z.string().trim().min(1).max(120).optional(), ...conversationSettings })
+const changesInput = z.object({ title: z.string().trim().min(1).max(120).optional(), archived: z.boolean().optional(), ...conversationSettings })
   .strict().refine((changes) => Object.keys(changes).length > 0);
 
 export const GET = api(async (request, context: IdRoute) => {

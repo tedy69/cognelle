@@ -1,16 +1,18 @@
 import type { LanguageModelUsage } from "ai";
 import { z } from "zod";
-import type { AnswerKind, Citation, CognelleMessage, ConversationPreferences, IntelligenceMode } from "../lib/contracts";
+import type { AnswerKind, Citation, CognelleMessage, ConversationPreferences, IntelligenceMode, TurnSelection } from "../lib/contracts";
+import { finishGeneration, leaseSeconds, lockChatQuota, reserveGeneration } from "./chat-usage";
+import { loadConversationMemory } from "./conversation-memory";
 import { getConfig } from "./config";
 import { getPool, transaction } from "./db";
 import { AppError, missing } from "./errors";
+import { validateCollectionScope } from "./http/collections";
 import { validateDocumentScope } from "./retrieval";
 
 const newTitle = "New conversation";
-const leaseSeconds = 100;
-const selectConversation = 'id, title, mode, document_ids AS "documentIds", created_at AS "createdAt", updated_at AS "updatedAt"';
-type Conversation = ConversationPreferences & { id: string; title: string; createdAt: Date; updatedAt: Date };
-type ConversationChanges = Partial<ConversationPreferences> & { title?: string };
+const selectConversation = 'id, title, mode, document_ids AS "documentIds", collection_ids AS "collectionIds", archived_at AS "archivedAt", created_at AS "createdAt", updated_at AS "updatedAt"';
+type Conversation = ConversationPreferences & { id: string; title: string; collectionIds: string[]; archivedAt: Date | null; createdAt: Date; updatedAt: Date };
+type ConversationChanges = Partial<ConversationPreferences> & { title?: string; archived?: boolean };
 type MessageStatus = "generating" | "complete" | "stopped" | "failed";
 type MessageRow = {
   id: string;
@@ -19,6 +21,7 @@ type MessageRow = {
   parts: CognelleMessage["parts"];
   mode?: IntelligenceMode | null;
   answerKind?: AnswerKind | null;
+  selection?: TurnSelection | null;
   sources?: Citation[];
 };
 
@@ -29,7 +32,7 @@ function validateId(id: string) {
 export async function listConversations(workspaceId: string, userId: string) {
   const { rows } = await getPool().query<Conversation>(
     `SELECT ${selectConversation} FROM conversations WHERE workspace_id=$1 AND owner_id=$2
-     ORDER BY updated_at DESC, id LIMIT 250`, [workspaceId, userId],
+     ORDER BY archived_at IS NOT NULL, updated_at DESC, id LIMIT 250`, [workspaceId, userId],
   );
   return rows;
 }
@@ -38,10 +41,11 @@ export async function createConversation(
   workspaceId: string, userId: string, title = newTitle, preferences: Partial<ConversationPreferences> = {},
 ) {
   const selection = await validateDocumentScope(workspaceId, preferences.documentIds);
+  const collections = await validateCollectionScope(workspaceId, preferences.collectionIds);
   const { rows: [conversation] } = await getPool().query<Conversation>(
-    `INSERT INTO conversations(workspace_id,owner_id,title,mode,document_ids)
-     VALUES ($1,$2,$3,$4,$5) RETURNING ${selectConversation}`,
-    [workspaceId, userId, title, preferences.mode ?? "auto", selection],
+    `INSERT INTO conversations(workspace_id,owner_id,title,mode,document_ids,collection_ids)
+     VALUES ($1,$2,$3,$4,$5,$6) RETURNING ${selectConversation}`,
+    [workspaceId, userId, title, preferences.mode ?? "auto", selection, collections],
   );
   return conversation;
 }
@@ -55,12 +59,16 @@ export async function updateConversation(workspaceId: string, userId: string, id
     );
     if (!owned.rowCount) throw missing("Conversation");
     const selection = await validateDocumentScope(workspaceId, changes.documentIds, client);
+    const collections = changes.collectionIds === undefined ? null
+      : await validateCollectionScope(workspaceId, changes.collectionIds, client);
     const { rows: [conversation] } = await client.query<Conversation>(`
       UPDATE conversations SET title=coalesce($4,title), mode=coalesce($5,mode),
         document_ids=CASE WHEN $6::boolean THEN $7::uuid[] ELSE document_ids END,
-        updated_at=CASE WHEN $4::text IS NULL THEN updated_at ELSE now() END
+        collection_ids=coalesce($8::uuid[],collection_ids),
+        archived_at=CASE WHEN $9::boolean THEN coalesce(archived_at,now()) WHEN NOT $9::boolean THEN NULL ELSE archived_at END,
+        updated_at=CASE WHEN $4::text IS NOT NULL OR $9::boolean IS NOT NULL THEN now() ELSE updated_at END
       WHERE workspace_id=$1 AND owner_id=$2 AND id=$3 RETURNING ${selectConversation}
-    `, [workspaceId, userId, id, changes.title, changes.mode, changes.documentIds !== undefined, selection]);
+    `, [workspaceId, userId, id, changes.title, changes.mode, changes.documentIds !== undefined, selection, collections, changes.archived]);
     return conversation;
   });
 }
@@ -84,6 +92,7 @@ function toMessage(row: MessageRow): CognelleMessage {
         status: row.status === "generating" ? "streaming" as const : row.status,
         ...(row.mode && { mode: row.mode }),
         ...(row.answerKind && { answerKind: row.answerKind }),
+        ...(row.selection && { selection: row.selection }),
       },
     }),
   };
@@ -102,7 +111,7 @@ export async function getConversation(workspaceId: string, userId: string, id: s
       SELECT m.id,m.role,
         CASE WHEN m.status='generating' AND m.created_at < now()-make_interval(secs => $3)
           THEN 'stopped' ELSE m.status END AS status,
-        m.parts, m.intelligence_mode AS mode, m.answer_kind AS "answerKind",
+        m.parts, m.intelligence_mode AS mode, m.answer_kind AS "answerKind", m.knowledge_selection AS selection,
         coalesce(s.sources, '[]'::jsonb) AS sources
       FROM messages m
       LEFT JOIN LATERAL (
@@ -128,42 +137,27 @@ type ReserveInput = Partial<ConversationPreferences> & {
   requestId: string;
   text: string;
   retry?: boolean;
+  attachmentNames?: string[];
 };
 
 export async function reserveChat(input: ReserveInput) {
   const { workspaceId, userId, conversationId, requestId, text, retry } = input;
   validateId(conversationId);
   return transaction(async (client) => {
-    await client.query("SELECT pg_advisory_xact_lock(761402812)");
+    await lockChatQuota(client);
     const { rows: [conversation] } = await client.query<Conversation>(
       `SELECT ${selectConversation} FROM conversations WHERE workspace_id=$1 AND owner_id=$2 AND id=$3 FOR UPDATE`,
       [workspaceId, userId, conversationId],
     );
     if (!conversation) throw missing("Conversation");
+    if (conversation.archivedAt) throw new AppError("CONVERSATION_ARCHIVED", "Restore this conversation to send a message.", 409);
     const mode = input.mode ?? conversation.mode;
     const documentIds = input.documentIds === undefined ? conversation.documentIds
       : await validateDocumentScope(workspaceId, input.documentIds, client);
-    const previousRequest = await client.query("SELECT 1 FROM usage_events WHERE kind='chat' AND request_id=$1", [requestId]);
-    if (previousRequest.rowCount) throw new AppError("DUPLICATE_REQUEST", "This request has already been received. Reload the conversation.", 409);
-
-    const { rows: [usage] } = await client.query<{ day: number; active: number; globalActive: number }>(`
-      SELECT
-        count(*) FILTER (WHERE user_id=$1 AND created_at >= date_trunc('day', now(), 'UTC'))::int AS day,
-        count(*) FILTER (WHERE user_id=$1 AND finished_at IS NULL AND created_at > now()-make_interval(secs => $2))::int AS active,
-        count(*) FILTER (WHERE finished_at IS NULL AND created_at > now()-make_interval(secs => $2))::int AS "globalActive"
-      FROM usage_events
-      WHERE kind='chat' AND (created_at >= date_trunc('day', now(), 'UTC') OR
-        (finished_at IS NULL AND created_at > now()-make_interval(secs => $2)))
-    `, [userId, leaseSeconds]);
-    if (usage.day >= getConfig().DAILY_MESSAGE_LIMIT) {
-      throw new AppError("DAILY_QUOTA", "You reached your daily message allowance. Try again after midnight UTC.", 429);
-    }
-    if (usage.active > 0) {
-      throw new AppError("GENERATION_ACTIVE", "An answer is already being generated for your account.", 429);
-    }
-    if (usage.globalActive >= 2) {
-      throw new AppError("GENERATION_BUSY", "The workspace server is busy. Try again shortly.", 429);
-    }
+    const collectionIds = input.collectionIds === undefined ? conversation.collectionIds
+      : await validateCollectionScope(workspaceId, input.collectionIds, client);
+    const selection = { documentIds, collectionIds, attachmentNames: mode === "knowledge" ? [] : input.attachmentNames ?? [] };
+    await reserveGeneration(client, workspaceId, userId, requestId, conversationId);
 
     await client.query(`
       UPDATE messages SET status='stopped'
@@ -171,14 +165,13 @@ export async function reserveChat(input: ReserveInput) {
     `, [conversationId, leaseSeconds]);
     const { rows: recent } = await client.query<MessageRow & { sequence: string }>(`
       SELECT id, role, status, parts, sequence, intelligence_mode AS mode, answer_kind AS "answerKind" FROM messages
-      WHERE conversation_id=$1 ORDER BY sequence DESC LIMIT 14
+      WHERE conversation_id=$1 ORDER BY sequence DESC LIMIT 24
     `, [conversationId]);
 
-    const history = recent
-      .slice(retry ? 2 : 0)
-      .filter((message) => message.status === "complete")
-      .reverse()
-      .map(toMessage);
+    const memory = await loadConversationMemory(
+      client, workspaceId, conversationId, recent.slice(retry ? 2 : 0).filter((message) => message.status === "complete"),
+      getConfig().CHAT_HISTORY_TOKENS,
+    );
     let sequence = BigInt(recent[0]?.sequence ?? 0);
     let userMessageId: string;
     if (retry) {
@@ -200,21 +193,17 @@ export async function reserveChat(input: ReserveInput) {
     }
 
     const { rows: [assistant] } = await client.query<{ id: string }>(`
-      INSERT INTO messages(conversation_id,workspace_id,sequence,role,request_id,status,parts,intelligence_mode)
-      VALUES($1,$2,$3,'assistant',$4,'generating','[]'::jsonb,$5) RETURNING id
-    `, [conversationId, workspaceId, (sequence + 1n).toString(), requestId, mode]);
-    await client.query(`
-      INSERT INTO usage_events(workspace_id,user_id,conversation_id,request_id,kind,units)
-      VALUES($1,$2,$3,$4,'chat',1)
-    `, [workspaceId, userId, conversationId, requestId]);
+      INSERT INTO messages(conversation_id,workspace_id,sequence,role,request_id,status,parts,intelligence_mode,knowledge_selection)
+      VALUES($1,$2,$3,'assistant',$4,'generating','[]'::jsonb,$5,$6::jsonb) RETURNING id
+    `, [conversationId, workspaceId, (sequence + 1n).toString(), requestId, mode, JSON.stringify(selection)]);
     const title = !recent.length && conversation.title === newTitle
       ? Array.from(text.replace(/\s+/gu, " ").trim()).slice(0, 72).join("")
       : conversation.title;
     await client.query(
-      "UPDATE conversations SET updated_at=now(),title=$2,mode=$3,document_ids=$4 WHERE id=$1",
-      [conversationId, title, mode, documentIds],
+      "UPDATE conversations SET updated_at=now(),title=$2,mode=$3,document_ids=$4,collection_ids=$5 WHERE id=$1",
+      [conversationId, title, mode, documentIds, collectionIds],
     );
-    return { history, userMessageId, assistantMessageId: assistant.id, mode, documentIds };
+    return { history: memory.history.map(toMessage), summary: memory.summary, userMessageId, assistantMessageId: assistant.id, mode, documentIds, collectionIds, selection };
   });
 }
 
@@ -232,10 +221,7 @@ type FinishInput = {
 export async function finishChat(input: FinishInput) {
   const { conversationId, requestId, assistantMessageId, status, parts, sources = [], usage, answerKind } = input;
   return transaction(async (client) => {
-    await client.query(`
-      UPDATE usage_events SET finished_at=coalesce(finished_at,now())
-      WHERE conversation_id=$1 AND request_id=$2 AND kind='chat'
-    `, [conversationId, requestId]);
+    await finishGeneration(requestId, client);
     const { rows: [message] } = await client.query<{ workspace_id: string }>(`
       UPDATE messages SET status=$4, parts=$5::jsonb, usage=$6::jsonb, answer_kind=$7
       WHERE conversation_id=$1 AND request_id=$2 AND id=$3 AND role='assistant' AND status='generating'

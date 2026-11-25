@@ -1,17 +1,92 @@
 # Cognelle architecture
 
-Next.js serves the workspace and AI SDK UI message streams. Better Auth uses local email/password sessions. Accounts are provisioned from the command line. Workspace membership is checked before serving document reads, writes, and retrieval. Conversations are scoped to their owner within the workspace. Composite foreign keys enforce workspace alignment for documents, chunks, citations, and Collections.
+Cognelle runs Next.js for the workspace and AI SDK streams, a separate pg-boss worker for indexing, and PostgreSQL with pgvector. Better Auth uses provisioned email and password accounts. Each request checks workspace access. Conversations and temporary attachments are also scoped to their owner.
 
-The upload API bounds multipart bytes and writes validated originals to private storage under random identifiers. PostgreSQL commits the document, ingestion run, and pg-boss job together. A separate worker extracts PDF pages, splits passages with a bounded token estimator, embeds them in batches, and publishes an indexed version in a transaction. Lifecycle stages come from persisted job state. The source inspector uses authenticated file URLs and can request pages and byte ranges. Exact text excerpts are shown independently of PDF page coordinates.
+## Conversation routing
 
-Retrieval uses exact pgvector cosine distance and PostgreSQL full-text search with the simple dictionary. Hybrid retrieval combines deterministic branch ranks with reciprocal rank fusion. The context pass removes duplicate or substantially overlapping chunks and applies a token budget. This installation uses exact scans, keeping vector-index tuning and recall trade-offs measurable on a future larger corpus.
+```mermaid
+flowchart TD
+  A[Question and saved mode] --> B[Check owner and reserve usage]
+  B --> M[Load recent turns and local summary]
+  M --> C{Mode}
+  C -->|General| G[Generate directly with Gemini]
+  C -->|Auto| A1{Library intent and indexed scope}
+  A1 -->|Ordinary question or empty Library| G
+  A1 -->|Explicit Library request without eligible sources| N[Insufficient evidence]
+  A1 -->|Eligible sources and a retrieval signal| T[Offer one searchKnowledge call]
+  C -->|Knowledge| K[Search authorized ready documents]
+  T -->|Direct answer| G1[Stream General answer]
+  T -->|Tool called| K
+  K -->|Candidate passages| P[Generate and check cited paragraphs]
+  P -->|Accepted references| S[Stream answer and source metadata]
+  K -->|No eligible passages| E{Evidence required}
+  P -->|No accepted paragraphs| E
+  E -->|Knowledge or explicit Library request| N
+  E -->|Other Auto turns| G
+```
 
-Chat reserves a database-backed usage slot and loads the conversation's saved mode and source scope. New conversations default to Auto. A `null` scope includes all ready documents. An empty array represents an explicit selection of zero sources. The server validates scope writes against workspace membership and resolves saved IDs against the currently authorized, ready documents. When documents disappear, the remaining scope stays explicit.
+General uses the question, bounded conversation context and any temporary attachments supplied with that turn. It bypasses the Library index and the embedding API. Auto checks signals such as document wording, explicit scope and lexical overlap before enabling the AI SDK tool. The tool can narrow the eligible scope and runs at most once. The tool-enabled path allows two model steps. When a direct fallback is appropriate, that fallback can take a separate model request. The local checks are heuristic, so they can miss paraphrases or infer relevance from overlapping terms.
 
-- **General** sends a direct model request with the current question and bounded server-side history. The turn skips retrieval and query embedding.
-- **Auto** looks locally for signals such as document-oriented wording, explicit source selection, or lexical overlap with the authorized index. If there are eligible sources and a signal, it tries bounded hybrid retrieval. It uses General when library context is absent or insufficient. The routing and relevance checks are heuristic and can miss paraphrases or read too much into a match.
-- **Knowledge** uses authorized indexed evidence and abstains when it has no usable support. Numbered passages are untrusted input to the model. The server checks candidate paragraphs for citations to its own source allowlist before streaming accepted text. A valid reference still leaves the answer's substantive accuracy open to review.
+Knowledge searches existing indexed passages. Questions Auto recognizes as explicitly about the Library also require evidence. Those turns abstain when no eligible passages or approved grounded paragraphs are available. The server validates numbered references before emitting each grounded paragraph. Whether the prose accurately interprets a cited passage still requires review.
 
-AI SDK events carry answer text and any source metadata. Grounded answers expose citation controls that resolve through server-provided metadata. The mode and available answer kind (general, grounded, or abstained) persist on each assistant message. Changing a conversation setting applies to subsequent turns. Generations can complete, stop, or fail. Expired reservations become recoverable on a subsequent request. Document prompt injection remains a risk for source-aware turns.
+## Source ingestion
 
-Workspaces keep private originals on the filesystem and indexed passages and vectors in PostgreSQL. Gemini receives passage text at indexing, and can receive a retrieval query and selected passages for source-aware answers. General generation sends the question and bounded conversation context. Retrieval telemetry records counts, configuration, and stage durations while excluding raw search queries.
+```mermaid
+flowchart LR
+  A[Library upload or written source] --> B[Validate and store private original]
+  B --> C[Commit document, run, and queue job]
+  C --> D[Worker normalizes source sections]
+  D --> E[Split and embed passages]
+  E --> F[Publish ready version in PostgreSQL]
+  T[Temporary chat file] --> U[Validate and parse with the same adapters]
+  U --> V[Save owner-scoped text with expiry]
+  V --> W[Quote bounded text on selected turns]
+```
+
+Permanent sources include PDF, UTF-8 TXT, Markdown, DOCX, CSV, notes, and pasted text. The adapter returns normalized text sections with physical page numbers for PDFs. DOCX reads the main Word document body. CSV keeps numbered records and uses the first record as column labels. DOCX and CSV have plain extracted previews and retain their original files for download. Text and layout support are narrower than a native Office or spreadsheet viewer. The worker bounds file size, page count, extracted text, parser runtime, and chunk count.
+
+The upload transaction includes the document, ingestion run, and pg-boss job. The worker makes all passages visible by publishing their version atomically. Duplicate uploads within a workspace and source type share a document record. Temporary uploads keep extracted sections in PostgreSQL for 24 hours. They use the same bounded parsers, then discard the original spool file. Their path has no Library record, ingestion job, or embeddings. Use Library import to index a file explicitly.
+
+## Retrieval and citations
+
+Eligible chunks belong to authorized, ready documents and their active version. Document scope can include all ready documents, an explicit set, or a union of individual sources and collection members. An explicit empty scope stays empty. At lookup time, missing and inactive documents are excluded.
+
+Semantic retrieval uses cosine distance on compatible vectors. The default exact strategy computes distance over eligible rows. Optional HNSW uses iterative scans and falls back to exact retrieval when the approximate query returns fewer than the requested candidates. Keyword retrieval uses PostgreSQL full-text search with the `simple` dictionary. Hybrid merges branch ranks with reciprocal rank fusion, then removes repeated passages and applies the context budget. Cognelle Lab compares strategies, shows actual timings, and can generate a separate answer from selected chunks.
+
+```mermaid
+flowchart LR
+  C[Authorized active chunks] --> A[Server-numbered candidates]
+  A --> G[Grounded model response]
+  G --> V[Paragraph and reference checks]
+  V --> S[AI SDK text and source events]
+  V --> P[Persist answer, result type, and citation rows]
+  P --> H[Restore history with current citation availability]
+  H --> I[Open the PDF page or text excerpt in Sources]
+```
+
+Document text and temporary attachments are untrusted input. Server-issued citation IDs and ownership checks limit citation resolution. Prompt injection and factual errors remain possible. When a Library source is removed, historical citations become unavailable. Saved answer prose can retain quotations.
+
+## Conversation memory
+
+Each generation reserves quota and records a user turn and an assistant placeholder transactionally. Assistant records retain the requested mode, document and collection selections, attachment names, answer kind, and completion state. Tokens stream through AI SDK events. Completed, stopped, and failed states remain distinct in history.
+
+Prompt context draws from recent completed turns and a rolling extractive summary of older turns. The summary is assembled locally within the configured estimated token budget and saved in PostgreSQL. It can lose older detail and consumes no separate model call. Message history remains stored until the conversation is deleted. Archiving moves the conversation out of recents and preserves its history. Restoring allows continued chat.
+
+## Self-hosted deployment
+
+```mermaid
+flowchart LR
+  B[Browser] --> T[TLS proxy]
+  T --> A[Next.js app]
+  A --> D[(PostgreSQL and pgvector)]
+  A --> F[Private uploads volume]
+  D -->|pg-boss jobs| W[Ingestion worker]
+  W --> F
+  W --> D
+  W -->|Document embeddings| G[Gemini]
+  A -->|Generation and selected query embeddings| G
+```
+
+The app and worker share storage for Library originals. The proxy is the public entry point. Gemini receives extracted text for indexing, questions and selected conversation context for chat, and queries and passages for source-aware calls. Temporary attachments can contribute the first 4,000 extracted characters per file in Auto and General. Retrieval telemetry stores counts, configuration, and timings without recording raw queries.
+
+See [database structure](database.md), [deployment and data handling](runbook.md), and [the retrieval evaluation](evaluation.md).

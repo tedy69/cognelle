@@ -23,10 +23,10 @@ export function normalizePage(text: string) {
   return text.replace(/\r\n?/gu, "\n").replace(/\u0000/gu, "").trim();
 }
 
-export async function splitPages(pages: ExtractedPage[]) {
+export async function splitPages(pages: ExtractedPage[], chunkSize = 512, chunkOverlap = 64) {
   const splitter = new RecursiveCharacterTextSplitter({
-    chunkSize: 512,
-    chunkOverlap: 64,
+    chunkSize,
+    chunkOverlap,
     lengthFunction: estimateTokens,
     separators: ["\n\n", "\n", ". ", " ", ""],
   });
@@ -43,7 +43,7 @@ export async function splitPages(pages: ExtractedPage[]) {
     let previousEnd = 0;
     for (const passage of await splitter.splitText(text)) {
       // Restrict lookup to the suffix that the configured overlap could retain.
-      const overlapStart = Math.max(previousStart + 1, previousEnd - 320);
+      const overlapStart = Math.max(previousStart + 1, previousEnd - Math.max(320, chunkOverlap * 5));
       const startOffset = text.indexOf(passage, overlapStart);
       if (startOffset < 0) {
         throw new AppError("SOURCE_MAPPING_FAILED", "Cognelle could not map passages back to their source.", 422);

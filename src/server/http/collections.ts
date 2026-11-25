@@ -21,6 +21,23 @@ export function listCollections(workspaceId: string) {
   return selectCollections(getPool(), workspaceId);
 }
 
+export async function validateCollectionScope(workspaceId: string, ids: string[] = [], db: Pool | PoolClient = getPool()) {
+  const selected = [...new Set(ids)];
+  if (!selected.length) return selected;
+  const result = await db.query("SELECT id FROM collections WHERE workspace_id=$1 AND id=ANY($2::uuid[])", [workspaceId, selected]);
+  if (result.rowCount !== selected.length) throw missing("Collection");
+  return selected;
+}
+
+export async function resolveKnowledgeScope(workspaceId: string, documentIds: string[] | null, collectionIds: string[] = []) {
+  if (!collectionIds.length) return documentIds;
+  const { rows } = await getPool().query<{ document_id: string }>(`
+    SELECT DISTINCT document_id FROM collection_documents
+    WHERE workspace_id=$1 AND collection_id=ANY($2::uuid[])
+  `, [workspaceId, collectionIds]);
+  return [...new Set([...(documentIds ?? []), ...rows.map((row) => row.document_id)])];
+}
+
 function uniqueNameError(error: unknown): never {
   if (typeof error === "object" && error !== null && "code" in error && error.code === "23505") {
     throw new AppError("COLLECTION_EXISTS", "A collection already has that name.", 409);

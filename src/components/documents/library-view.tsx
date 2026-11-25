@@ -1,18 +1,22 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { BookOpen, ChevronDown, Ellipsis, FileText, Folder, FolderPlus, Search, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, BookOpen, ChevronDown, ClipboardPaste, Ellipsis, FilePlus2, FileText, Folder, FolderPlus, Folders, Search, Trash2, Upload } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Status } from "@/components/ui/status";
 import { errorText, json, request } from "@/components/workspace/client-api";
+import { writtenSourceCharacterLimit, type WrittenSourceType } from "@/lib/source-types";
 import type { CollectionItem, DocumentItem, WorkspaceSettings } from "@/lib/contracts";
 
 import { formatBytes, formatDocumentDate } from "./document-format";
+import { isSupportedSourceFile, sourceFileAccept, sourceFileTypes } from "./source-files";
 
 function FileType({ document }: { document: DocumentItem }) {
-  const type = document.mimeType === "application/pdf" ? "PDF" : document.name.toLowerCase().endsWith(".md") ? "MD" : "TXT";
+  const labels = { pdf: "PDF", text: "TXT", markdown: "MD", docx: "DOCX", csv: "CSV", note: "Note", pasted_text: "TXT" };
+  const type = document.sourceType ? labels[document.sourceType]
+    : document.mimeType === "application/pdf" ? "PDF" : document.name.toLowerCase().endsWith(".md") ? "MD" : "TXT";
   return <span className={`file-type file-type-${type.toLowerCase()}`} aria-label={type}><FileText aria-hidden="true" /><span aria-hidden="true">{type}</span></span>;
 }
 
@@ -36,7 +40,7 @@ export function UploadDialog({
     setPending(true);
     setError("");
     setMessages([]);
-    const invalid = files.find((file) => !/\.(pdf|txt|md)$/i.test(file.name) ||
+    const invalid = files.find((file) => !isSupportedSourceFile(file.name) ||
       (limits?.maxUploadBytes !== undefined && file.size > limits.maxUploadBytes));
     if (invalid) {
       setError(`${invalid.name} does not meet the import limits.`);
@@ -70,12 +74,12 @@ export function UploadDialog({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title="Import documents"
-      description={limits ? `PDF, TXT or Markdown. Up to ${formatBytes(limits.maxUploadBytes)} per file and ${limits.maxPdfPages} pages per PDF.` : "Choose a PDF, TXT or Markdown file."}
+      description={limits ? `${sourceFileTypes}. Up to ${formatBytes(limits.maxUploadBytes)} per file and ${limits.maxPdfPages} pages per PDF.` : `Choose a ${sourceFileTypes} file.`}
       dismissable={!pending}>
       <form className="dialog-form" onSubmit={submit}>
         <label className="field">
           <span>Choose documents</span>
-          <input type="file" multiple accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+          <input type="file" multiple accept={sourceFileAccept}
             disabled={pending} onChange={({ target }) => {
               setFiles(Array.from(target.files ?? []));
               setError("");
@@ -99,12 +103,13 @@ export function UploadDialog({
 }
 
 export function LibraryView({
-  api, documents, collections, collectionId, setCollectionId, selectedId, loading, error, onImport, onPreview, onReload,
+  api, documents, collections, collectionId, setCollectionId, collectionsView, selectedId, loading, error, onImport, onPreview, onReload,
 }: {
   api: (path: string) => string;
   documents: DocumentItem[];
   collections: CollectionItem[];
   collectionId: string | null;
+  collectionsView: boolean;
   setCollectionId: (id: string | null) => void;
   selectedId?: string;
   loading: boolean;
@@ -117,6 +122,7 @@ export function LibraryView({
   const [status, setStatus] = useState("");
   const [deleting, setDeleting] = useState<DocumentItem>();
   const [collectionDialog, setCollectionDialog] = useState<"new" | CollectionItem>();
+  const [textSource, setTextSource] = useState<WrittenSourceType>();
   const [pending, setPending] = useState<string>();
   const [actionError, setActionError] = useState("");
   const [notice, setNotice] = useState("");
@@ -149,11 +155,69 @@ export function LibraryView({
     }
   }
 
+  const collectionEditor = collectionDialog && (
+    <CollectionDialog key={collectionDialog === "new" ? "new" : collectionDialog.id}
+      collection={collectionDialog === "new" ? undefined : collectionDialog}
+      documents={documents} api={api} onClose={() => setCollectionDialog(undefined)}
+      onSave={(id) => {
+        setCollectionDialog(undefined);
+        setCollectionId(id);
+        onReload();
+      }} />
+  );
+
+  if (collectionsView && !activeCollection) {
+    return (
+      <section className="view library-view">
+        <header className="view-heading">
+          <div><h1>Collections</h1><p>Group Library sources for reuse in Ask and Lab.</p></div>
+          <Button variant="default" onClick={() => setCollectionDialog("new")}><FolderPlus /> New collection</Button>
+        </header>
+        {error && <p role="alert" className="form-error">{error} <button className="button-text" onClick={onReload}>Try again</button></p>}
+        {collections.length > 0 ? (
+          <ul className="collection-directory" aria-label="Collections">
+            {collections.map((collection) => (
+              <li key={collection.id}>
+                <button className="collection-entry" onClick={() => setCollectionId(collection.id)}>
+                  <Folder aria-hidden="true" /><span>{collection.name}</span>
+                  <small>{collection.documentIds.length} {collection.documentIds.length === 1 ? "source" : "sources"}</small>
+                </button>
+                <Button size="icon" variant="ghost" aria-label={`Manage ${collection.name}`} onClick={() => setCollectionDialog(collection)}><Ellipsis /></Button>
+              </li>
+            ))}
+          </ul>
+        ) : !loading && !error && (
+          <div className="empty-panel"><span className="section-icon"><Folders aria-hidden="true" /></span>
+            <h2>No collections yet</h2><p>Create a collection to group related sources.</p>
+          </div>
+        )}
+        {collectionEditor}
+      </section>
+    );
+  }
+
   return (
     <section className="view library-view">
-      <header className="view-heading">
-        <div><h1>Library</h1><p>Manage the documents Cognelle can search and cite.</p></div>
-        <Button variant="default" onClick={() => onImport()}><Upload /> Import</Button>
+      {collectionsView && (
+        <Button variant="ghost" size="small" className="collection-back" onClick={() => setCollectionId(null)}><ArrowLeft /> Collections</Button>
+      )}
+      <header className="view-heading library-heading">
+        <div><h1>{collectionsView && activeCollection ? activeCollection.name : "Library"}</h1>
+          {!collectionsView && <p>Manage the documents Cognelle can search and cite.</p>}</div>
+        <div className="library-heading-actions">
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <Button><FilePlus2 /> Add text <ChevronDown /></Button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="menu-panel" align="end" sideOffset={5}>
+                <DropdownMenu.Item className="menu-item" onSelect={() => setTextSource("note")}><FilePlus2 /> New note</DropdownMenu.Item>
+                <DropdownMenu.Item className="menu-item" onSelect={() => setTextSource("pasted_text")}><ClipboardPaste /> Paste text</DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
+          <Button variant="default" onClick={() => onImport()}><Upload /> Import</Button>
+        </div>
       </header>
 
       <div className="collection-toolbar" aria-label="Collections">
@@ -213,7 +277,7 @@ export function LibraryView({
           }}>
           <span className="section-icon"><BookOpen aria-hidden="true" /></span>
           <h2>Import your first document</h2>
-          <p>Choose a PDF, text or Markdown file, or drop it here.</p>
+          <p>Choose a {sourceFileTypes} file, or drop it here.</p>
           <Button onClick={() => onImport()}><Upload /> Choose documents</Button>
         </div>
       ) : visible.length > 0 ? (
@@ -233,7 +297,7 @@ export function LibraryView({
                   <td><Status status={pending === document.id && deleting?.id === document.id ? "deleting" : document.stage ?? document.status} />
                     {document.status !== "ready" && document.progress != null && document.progress > 0 && <small className="document-progress"> {Math.round(document.progress)}%</small>}
                   </td>
-                  <td className="document-extra tabular">{document.pages ?? "—"}</td>
+                  <td className="document-extra tabular">{document.pages ?? "N/A"}</td>
                   <td className="document-extra tabular">{formatBytes(document.bytes)}</td>
                   <td className="document-extra">{formatDocumentDate(document.updatedAt)}</td>
                   <td>
@@ -278,15 +342,13 @@ export function LibraryView({
           </div>
         </Dialog>
       )}
-      {collectionDialog && (
-        <CollectionDialog key={collectionDialog === "new" ? "new" : collectionDialog.id}
-          collection={collectionDialog === "new" ? undefined : collectionDialog}
-          documents={documents} api={api} onClose={() => setCollectionDialog(undefined)}
-          onSave={(id) => {
-            setCollectionDialog(undefined);
-            setCollectionId(id);
-            onReload();
-          }} />
+      {collectionEditor}
+      {textSource && (
+        <TextSourceDialog type={textSource} api={api} onClose={() => setTextSource(undefined)} onSaved={(document, duplicate) => {
+          setTextSource(undefined);
+          setNotice(duplicate ? `${document.name} is already in the Library.` : `${document.name} was queued for indexing.`);
+          onReload();
+        }} />
       )}
     </section>
   );
@@ -367,6 +429,50 @@ function CollectionDialog({
           <Button type="submit" variant={confirmDelete ? "danger" : "default"} disabled={pending || (!confirmDelete && !name.trim())}>
             {confirmDelete ? "Delete collection" : collection ? "Save changes" : "Create collection"}
           </Button>
+        </div>
+      </form>
+    </Dialog>
+  );
+}
+
+function TextSourceDialog({ type, api, onClose, onSaved }: {
+  type: WrittenSourceType;
+  api: (path: string) => string;
+  onClose: () => void;
+  onSaved: (document: DocumentItem, duplicate: boolean) => void;
+}) {
+  const [name, setName] = useState("");
+  const [text, setText] = useState("");
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState("");
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (pending || !name.trim() || !text.trim()) return;
+    setPending(true);
+    setError("");
+    try {
+      const { document, duplicate } = await request<{ document: DocumentItem; duplicate: boolean }>(api("/api/documents"), json("POST", {
+        sourceType: type, name, text,
+      }));
+      onSaved(document, duplicate);
+    } catch (failure) {
+      setError(errorText(failure));
+    } finally {
+      setPending(false);
+    }
+  }
+
+  return (
+    <Dialog open title={type === "note" ? "New note" : "Paste text"} onOpenChange={(open) => { if (!open) onClose(); }}
+      dismissable={!pending} description="Save this text as a searchable Library source.">
+      <form className="dialog-form" onSubmit={(event) => void submit(event)}>
+        <label className="field">Name<input value={name} onChange={({ target }) => setName(target.value)} maxLength={200} required /></label>
+        <label className="field">Text<textarea value={text} onChange={({ target }) => setText(target.value)} maxLength={writtenSourceCharacterLimit} required rows={7} /></label>
+        {error && <p className="form-error" role="alert">{error}</p>}
+        <div className="dialog-actions">
+          <Button disabled={pending} onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="default" disabled={pending || !name.trim() || !text.trim()}>{pending ? "Saving…" : "Save to Library"}</Button>
         </div>
       </form>
     </Dialog>

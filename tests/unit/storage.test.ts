@@ -23,9 +23,11 @@ afterAll(async () => {
 
 describe("private document storage", () => {
   it("normalizes names, accepts supported extensions and rejects path components", () => {
-    expect(validateFilename(" Re\u0301fe\u0301rence.MD ")).toEqual({ name: "Référence.MD", mime: "text/markdown" });
+    expect(validateFilename(" Re\u0301fe\u0301rence.MD ")).toEqual({ name: "Référence.MD", mime: "text/markdown", sourceType: "markdown" });
     expect(() => validateFilename("nested/fixture.pdf")).toThrow(/valid name/);
-    expect(() => validateFilename("fixture.csv")).toThrow(/PDF, TXT, or Markdown/);
+    expect(validateFilename("fixture.CSV")).toMatchObject({ mime: "text/csv", sourceType: "csv" });
+    expect(validateFilename("fixture.docx").sourceType).toBe("docx");
+    expect(() => validateFilename("fixture.xls")).toThrow(/DOCX, or CSV/);
     expect(() => storagePath("report.txt")).toThrow(/storage key/);
     const key = randomUUID();
     expect(storagePath(key)).toBe(join(root, key));

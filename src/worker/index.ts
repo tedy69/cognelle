@@ -1,3 +1,4 @@
+import { removeExpiredAttachments } from "../server/attachments";
 import { getConfig } from "../server/config";
 import { getPool } from "../server/db";
 import { processRun, reconcileIngestion } from "../server/ingestion";
@@ -27,6 +28,7 @@ async function main() {
         const used = await getPool().query("SELECT 1 FROM documents WHERE storage_key=$1", [key]);
         return Boolean(used.rowCount);
       });
+      await removeExpiredAttachments();
     })().catch(() => logger.warn("Worker housekeeping did not finish")).finally(() => {
       maintenance = undefined;
     });

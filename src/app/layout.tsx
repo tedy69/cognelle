@@ -1,6 +1,8 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import { themeScript } from "@/components/workspace/theme";
 import "./globals.css";
+
+export const viewport: Viewport = { viewportFit: "cover", interactiveWidget: "resizes-content" };
 
 export const metadata: Metadata = {
   title: { default: "Cognelle", template: "%s | Cognelle" },

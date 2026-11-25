@@ -1,8 +1,13 @@
 import { randomUUID } from "node:crypto";
 import { expect, test, type Page } from "@playwright/test";
-import type { CognelleMessage, DocumentItem, RetrievalResult } from "@/lib/contracts";
+import type { DocumentItem, RetrievalResult } from "@/lib/contracts";
 import { makeFixturePdf } from "../fixtures/pdf";
-import { clearFixtureData, createConversation, expectTextContrast, getConversation, getWorkspaceSettings, importDocument, pathFor, screenshot, screenshotMode, signIn } from "./fixtures";
+import {
+  changeMode, clearFixtureData, createConversation, expectAnswer, expectTextContrast,
+  getConversation, getWorkspaceSettings, importDocument, modePicker, nextChatResponse,
+  pathFor, recordedAnswers, screenshot, screenshotMode, signIn, sourceScope,
+  streamRetrievalStages, submitQuestion,
+} from "./fixtures";
 
 const prefix = "Cognelle fixture ";
 const pdfName = `${prefix}reading.pdf`;
@@ -10,43 +15,6 @@ const heading = /cognelle ask/i;
 const quotaCredentials = process.env.COGNELLE_E2E_QUOTA_EMAIL && process.env.COGNELLE_E2E_QUOTA_PASSWORD
   ? { email: process.env.COGNELLE_E2E_QUOTA_EMAIL, password: process.env.COGNELLE_E2E_QUOTA_PASSWORD }
   : undefined;
-const composer = (page: Page) => page.getByRole("textbox", { name: "Ask Cognelle" });
-const modePicker = (page: Page) => page.getByRole("button", { name: /^Intelligence mode:/i });
-const sourceScope = (page: Page) => page.getByRole("button", { name: /^Source scope:/i });
-const assistantAnswers = (page: Page) => page.getByRole("article", { name: "Cognelle answer" });
-
-async function changeMode(page: Page, label: "Auto" | "General" | "Knowledge") {
-  await modePicker(page).click();
-  await page.getByRole("menuitemradio", { name: label, exact: true }).click();
-  await expect(modePicker(page)).toHaveAccessibleName(`Intelligence mode: ${label}`);
-}
-
-function recordedAnswers(messages: CognelleMessage[]) {
-  return messages.filter(({ role }) => role === "assistant");
-}
-
-async function expectAnswer(
-  page: Page, workspaceId: string, conversationId: string,
-  number: number, answerKind: "general" | "grounded" | "abstained",
-) {
-  await expect.poll(async () => {
-    const { messages } = await getConversation(page, workspaceId, conversationId);
-    const answer = recordedAnswers(messages)[number - 1];
-    return answer?.metadata;
-  }).toMatchObject({ status: "complete", answerKind });
-  const label = { general: "General answer", grounded: "Knowledge answer", abstained: "Insufficient evidence" }[answerKind];
-  const article = assistantAnswers(page).nth(number - 1);
-  await expect(article.getByText(label, { exact: true })).toBeVisible();
-  if (answerKind !== "grounded") {
-    await expect(article.getByRole("button", { name: /^Source \d+:/ })).toHaveCount(0);
-    const { messages } = await getConversation(page, workspaceId, conversationId);
-    const sources = recordedAnswers(messages)[number - 1]?.parts.flatMap((part) =>
-      part.type === "data-sources" ? part.data.sources : []);
-    expect(sources).toEqual([]);
-  }
-  return article;
-}
-
 async function expectPdfPage(page: Page) {
   const canvas = page.locator(".react-pdf__Page__canvas");
   await expect(canvas).toBeVisible();
@@ -54,11 +22,6 @@ async function expectPdfPage(page: Page) {
     const page = element as HTMLCanvasElement;
     return page.height > page.width;
   })).toBe(true);
-}
-
-async function submit(page: Page, question: string) {
-  await composer(page).fill(question);
-  await page.getByRole("button", { name: "Send question" }).click();
 }
 
 test("rejects anonymous document access and opens the sign-in screen", async ({ page }) => {
@@ -75,7 +38,7 @@ test("uses Auto, General and Knowledge with persistent modes and source scopes",
   await clearFixtureData(page, workspaceId, prefix);
   const documentList = await page.request.get(pathFor("/api/documents", workspaceId));
   expect(await documentList.json()).toMatchObject({ documents: [] });
-  await expect(page.getByRole("heading", { name: "Ask Cognelle", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What are you curious about?", exact: true })).toBeVisible();
   await expect(modePicker(page)).toHaveAccessibleName("Intelligence mode: Auto");
   await expectTextContrast(page.getByRole("button", { name: "New chat", exact: true }).first());
   await expectTextContrast(modePicker(page));
@@ -94,12 +57,14 @@ test("uses Auto, General and Knowledge with persistent modes and source scopes",
   let conversationId: string | null = null;
   try {
     const initialUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
-    await submit(page, "Count to three using digits.");
+    const firstStream = nextChatResponse(page);
+    await submitQuestion(page, "Count to three using digits.");
     await expect(page).toHaveURL(/conversation=[0-9a-f-]+/);
     conversationId = new URL(page.url()).searchParams.get("conversation");
     if (!conversationId) throw new Error("Expected a conversation for the first question.");
     const activeId = conversationId;
     await expectAnswer(page, workspaceId, activeId, 1, "general");
+    expect(streamRetrievalStages(await (await firstStream).text())).toEqual([]);
     expect((await getWorkspaceSettings(page, workspaceId)).usage).toMatchObject({
       embeddingsUsed: initialUsage.embeddingsUsed, messagesUsed: initialUsage.messagesUsed + 1,
     });
@@ -118,9 +83,8 @@ test("uses Auto, General and Knowledge with persistent modes and source scopes",
     await page.reload();
     await changeMode(page, "General");
     await expect(sourceScope(page)).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "Attach documents" })).toHaveCount(0);
     const indexedUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
-    await submit(page, "What did I ask before? Use my Library to explain the KESTREL-81 antenna maintenance window.");
+    await submitQuestion(page, "What did I ask before? Use my Library to explain the KESTREL-81 antenna maintenance window.");
     const general = await expectAnswer(page, workspaceId, activeId, 2, "general");
     await expect(general).toContainText("You mentioned: Count to three using digits.");
     await expect(general).not.toContainText(/03:15|09:40/);
@@ -137,35 +101,45 @@ test("uses Auto, General and Knowledge with persistent modes and source scopes",
       .toMatchObject({ mode: "auto", documentIds: [selected.id] });
     await page.reload();
     await expect(sourceScope(page)).toHaveAccessibleName("Source scope: 1 source");
-    await submit(page, "What is the KESTREL-81 antenna maintenance window?");
+    const groundedStream = nextChatResponse(page);
+    await submitQuestion(page, "What is the KESTREL-81 antenna maintenance window?");
     const grounded = await expectAnswer(page, workspaceId, activeId, 3, "grounded");
     await expect(grounded.getByRole("button", { name: /^Source 1: Cognelle fixture Kestrel maintenance\.txt$/i })).toBeVisible();
     await expect(grounded).not.toContainText(/09:40|archived maintenance/i);
-
-    const groundedUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
-    await submit(page, "What is the KESTREL-81 antenna maintenance window? [fixture:unsupported]");
-    await expectAnswer(page, workspaceId, activeId, 4, "general");
-    const fallbackUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
-    expect(fallbackUsage).toMatchObject({
-      embeddingsUsed: groundedUsage.embeddingsUsed + 1, messagesUsed: groundedUsage.messagesUsed + 1,
-    });
+    expect(streamRetrievalStages(await (await groundedStream).text())).toEqual(["searching", "reviewing", "generating"]);
 
     await sourceScope(page).click();
     await page.getByRole("checkbox", { name: "Use all ready documents" }).check();
     await page.keyboard.press("Escape");
     await expect(sourceScope(page)).toHaveAccessibleName(/Source scope: All sources/);
-    await submit(page, "How do I boil an egg?");
+
+    const groundedUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
+    await submitQuestion(page, "What is the KESTREL-81 antenna maintenance window? [fixture:unsupported]");
+    await expectAnswer(page, workspaceId, activeId, 4, "general");
+    const fallbackUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
+    expect(fallbackUsage).toMatchObject({
+      embeddingsUsed: groundedUsage.embeddingsUsed + 1, messagesUsed: groundedUsage.messagesUsed + 1,
+    });
+    const unrelatedStream = nextChatResponse(page);
+    await submitQuestion(page, "How do I boil an egg?");
     await expectAnswer(page, workspaceId, activeId, 5, "general");
+    expect(streamRetrievalStages(await (await unrelatedStream).text())).toEqual([]);
     expect((await getWorkspaceSettings(page, workspaceId)).usage.embeddingsUsed).toBe(fallbackUsage.embeddingsUsed);
+
+    await submitQuestion(page, "According to the Kestrel operating notes, what is the KESTREL-81 maintenance window? [fixture:unsupported]");
+    await expectAnswer(page, workspaceId, activeId, 6, "abstained");
+    const explicitUsage = (await getWorkspaceSettings(page, workspaceId)).usage;
+    expect(explicitUsage.embeddingsUsed).toBe(fallbackUsage.embeddingsUsed + 1);
+    await screenshot(page, "chat-auto-document-abstention");
 
     await changeMode(page, "Knowledge");
     await sourceScope(page).click();
     await page.getByRole("checkbox", { name: "Use all ready documents" }).uncheck();
     await page.keyboard.press("Escape");
     await expect(sourceScope(page)).toHaveAccessibleName("Source scope: 0 sources");
-    await submit(page, "What is the KESTREL-81 antenna maintenance window?");
-    await expectAnswer(page, workspaceId, activeId, 6, "abstained");
-    expect((await getWorkspaceSettings(page, workspaceId)).usage.embeddingsUsed).toBe(fallbackUsage.embeddingsUsed);
+    await submitQuestion(page, "What is the KESTREL-81 antenna maintenance window?");
+    await expectAnswer(page, workspaceId, activeId, 7, "abstained");
+    expect((await getWorkspaceSettings(page, workspaceId)).usage.embeddingsUsed).toBe(explicitUsage.embeddingsUsed);
     await page.reload();
     await expect(modePicker(page)).toHaveAccessibleName("Intelligence mode: Knowledge");
     await expect(sourceScope(page)).toHaveAccessibleName("Source scope: 0 sources");
@@ -173,7 +147,7 @@ test("uses Auto, General and Knowledge with persistent modes and source scopes",
     expect(conversation).toMatchObject({ mode: "knowledge", documentIds: [] });
     expect(recordedAnswers(messages).map(({ metadata }) => [metadata?.mode, metadata?.answerKind])).toEqual([
       ["auto", "general"], ["general", "general"], ["auto", "grounded"], ["auto", "general"],
-      ["auto", "general"], ["knowledge", "abstained"],
+      ["auto", "general"], ["auto", "abstained"], ["knowledge", "abstained"],
     ]);
     await screenshot(page, "chat-knowledge-abstention");
   } finally {
@@ -185,7 +159,7 @@ test("uses Auto, General and Knowledge with persistent modes and source scopes",
 test("imports a two-page PDF, streams grounded chat and opens its exact citation page", async ({ page }) => {
   const workspaceId = await signIn(page);
   await clearFixtureData(page, workspaceId, prefix);
-  await expect(page.getByRole("heading", { name: "Ask Cognelle", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "What are you curious about?", exact: true })).toBeVisible();
   const content = makeFixturePdf([
     "The North star route begins at the lighthouse.",
     "COGNELLE-P2 glacier beacon interval: seventeen minutes.",
@@ -206,7 +180,7 @@ test("imports a two-page PDF, streams grounded chat and opens its exact citation
     await page.getByRole("link", { name: heading }).first().click();
     await changeMode(page, "Knowledge");
     const question = "COGNELLE-P2 glacier beacon interval";
-    await submit(page, question);
+    await submitQuestion(page, question);
     await expect(page).toHaveURL(/conversation=[0-9a-f-]+/);
     conversationId = new URL(page.url()).searchParams.get("conversation");
     expect(conversationId).toBeTruthy();
@@ -222,7 +196,7 @@ test("imports a two-page PDF, streams grounded chat and opens its exact citation
     await screenshot(page, "chat-sources-desktop");
 
     if (screenshotMode) {
-      for (const [width, height] of [[1280, 800], [1024, 768], [768, 1024], [390, 844], [320, 720]]) {
+      for (const [width, height] of [[1280, 800], [1024, 768], [768, 1024], [390, 844], [375, 812], [320, 720]]) {
         await page.setViewportSize({ width, height });
         await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
         await expect(page.getByRole("heading", { name: "Sources", exact: true })).toBeVisible();
@@ -250,7 +224,10 @@ test("imports a two-page PDF, streams grounded chat and opens its exact citation
     await page.getByRole("button", { name: `Actions for ${pdfName}` }).click();
     await page.getByRole("menuitem", { name: "Delete document" }).click();
     await expect(page.getByRole("dialog")).toContainText(pdfName);
+    const deletion = page.waitForResponse((response) => response.request().method() === "DELETE"
+      && new URL(response.url()).pathname === `/api/documents/${documentId}`);
     await page.getByRole("dialog").getByRole("button", { name: "Delete document", exact: true }).click();
+    expect((await deletion).status()).toBe(204);
     await expect(row).toHaveCount(0);
     expect((await page.request.get(pathFor(`/api/documents/${documentId}/content`, workspaceId))).status()).toBe(404);
 
@@ -284,6 +261,12 @@ test("compares retrieval branches and supports keyboard search, dark mode and mo
     await expect(page.getByRole("heading", { name: "Retrieval results" })).toBeVisible();
     await expect(page.getByText(doc.name, { exact: true }).first()).toBeVisible();
     await screenshot(page, "lab-desktop");
+    await page.getByText("Assembled context", { exact: true }).first().click();
+    await page.getByRole("button", { name: "Generate answer", exact: true }).first().click();
+    const generated = page.getByRole("region", { name: "Generated answer" }).first();
+    await expect(generated).toContainText("12 minutes");
+    await expect(generated.getByRole("button", { name: `Source 1: ${doc.name}` })).toBeVisible();
+    await screenshot(page, "lab-generated-answer");
 
     for (const strategy of ["semantic", "keyword", "hybrid"]) {
       const result = await page.request.post(pathFor("/api/retrieval", workspaceId), {
@@ -302,6 +285,12 @@ test("compares retrieval branches and supports keyboard search, dark mode and mo
     await page.setViewportSize({ width: 390, height: 844 });
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await screenshot(page, "settings-mobile-dark");
+    await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
+    const navigationDrawer = page.getByRole("dialog", { name: "Workspace navigation" });
+    await expect(navigationDrawer.getByRole("link", { name: "Library", exact: true })).toBeVisible();
+    await screenshot(page, "mobile-navigation");
+    await page.keyboard.press("Escape");
+    await expect(navigationDrawer).toHaveCount(0);
     await appearance.getByRole("radio", { name: "Light", exact: true }).click();
     await page.getByRole("link", { name: "Library", exact: true }).filter({ visible: true }).first().click();
     await expect(page.getByText(doc.name, { exact: true })).toBeVisible();
@@ -354,7 +343,7 @@ test("handles empty evidence, stopped activity, a provider failure and quota exh
     const conversation = await createConversation(page, workspaceId, `${prefix}chat states`, { mode: "knowledge" });
     await page.goto(`/w/${workspaceId}/chat?conversation=${conversation.id}`);
 
-    await submit(page, "luminous signal beacons");
+    await submitQuestion(page, "luminous signal beacons");
     await expect(page.getByRole("article", { name: "Cognelle answer" })).toBeVisible();
     await page.getByRole("button", { name: "Stop generating" }).click();
     await expect(page.getByRole("button", { name: "Retry answer" }).first()).toBeVisible();
@@ -372,8 +361,11 @@ test("handles empty evidence, stopped activity, a provider failure and quota exh
 
     await page.request.patch(pathFor(`/api/conversations/${conversation.id}`, workspaceId), { data: { documentIds: null } });
     await page.reload();
-    await submit(page, "luminous [fixture:provider-error]");
+    await submitQuestion(page, "luminous [fixture:provider-error]");
     await expect(page.getByRole("alert").filter({ hasText: /provider|intelligence|generate|answer/i }).first()).toBeVisible();
+    await submitQuestion(page, "luminous [fixture:provider-rate-limit]");
+    await expect(page.getByRole("alert").filter({ hasText: /rate limit/i }).first()).toBeVisible();
+    await screenshot(page, "chat-provider-rate-limit");
 
     const settings = await getWorkspaceSettings(page, workspaceId);
     const remaining = settings.usage.dailyMessageLimit - settings.usage.messagesUsed;

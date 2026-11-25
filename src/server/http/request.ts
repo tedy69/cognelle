@@ -5,9 +5,11 @@ import { AppError, routeError } from "../errors";
 
 export const uuid = z.uuid();
 export const documentScope = z.array(uuid).max(250).optional();
+export const collectionScope = z.array(uuid).max(100).optional();
 export const conversationSettings = {
   mode: z.enum(intelligenceModes).optional(),
   documentIds: documentScope.nullable(),
+  collectionIds: collectionScope,
 };
 
 export function api<T extends unknown[]>(handler: (request: Request, ...args: T) => Promise<Response>) {
@@ -51,10 +53,10 @@ function boundedBody(request: Request, limit: number): ReadableStream<Uint8Array
   }));
 }
 
-export async function readJson(request: Request, optional = false) {
+export async function readJson(request: Request, optional = false, maxBytes = 24 * 1024) {
   if (optional && !request.body) return {};
   try {
-    return await new Response(boundedBody(request, 24 * 1024)).json() as unknown;
+    return await new Response(boundedBody(request, maxBytes)).json() as unknown;
   } catch (error) {
     if (error instanceof AppError) throw error;
     throw new AppError("INVALID_JSON", "Submit a valid JSON object.", 400);
@@ -77,7 +79,7 @@ export async function readUpload(request: Request, maximumBytes: number): Promis
   }
   const files = data.getAll("file");
   if (files.length !== 1 || !(files[0] instanceof File)) {
-    throw new AppError("INVALID_UPLOAD", "Select one PDF, TXT, or Markdown file.", 400);
+    throw new AppError("INVALID_UPLOAD", "Select one PDF, TXT, Markdown, DOCX, or CSV file.", 400);
   }
   if (files[0].size > maximumBytes) {
     throw new AppError("FILE_TOO_LARGE", "The file exceeds the workspace upload limit.", 413);

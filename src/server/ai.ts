@@ -10,7 +10,15 @@ import { AppError } from "./errors";
 const dimension = 768;
 
 type Evidence = { text: string };
-type ChatModelOptions = { evidence?: readonly Evidence[]; prompt?: string; previousQuestion?: string };
+type ChatModelOptions = {
+  evidence?: readonly Evidence[];
+  toolEvidence?: () => readonly Evidence[] | undefined;
+  toolQuery?: string;
+  prompt?: string;
+  previousQuestion?: string;
+};
+
+const queryCache = new Map<string, { vector: number[]; expires: number }>();
 
 export function embeddingProfile() {
   const config = getConfig();
@@ -127,7 +135,19 @@ export function embedDocuments(workspaceId: string, values: string[], signal?: A
 }
 
 export async function embedQuery(workspaceId: string, query: string, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  const cacheable = getConfig().RAG_PROVIDER !== "test";
+  const key = createHash("sha256").update(JSON.stringify([workspaceId, embeddingProfile(), query])).digest("hex");
+  const cached = cacheable ? queryCache.get(key) : undefined;
+  if (cached && cached.expires > Date.now()) return cached.vector;
   const [embedding] = await embedInputs(workspaceId, [query], "query", signal);
+  if (cacheable) {
+    if (queryCache.size >= 256) {
+      const oldest = queryCache.keys().next().value;
+      if (oldest !== undefined) queryCache.delete(oldest);
+    }
+    queryCache.set(key, { vector: embedding, expires: Date.now() + 600_000 });
+  }
   return embedding;
 }
 
@@ -137,29 +157,57 @@ export function getChatModel(options: ChatModelOptions = {}) {
   return new MockLanguageModelV4({
     provider: "cognelle-test",
     modelId: "deterministic-fixture",
-    doStream: async ({ abortSignal }) => {
+    doStream: async ({ abortSignal, toolChoice, tools, prompt }) => {
       if (options.prompt?.includes("[fixture:provider-error]")) {
         throw new Error("Deterministic provider failure");
       }
-      const evidence = options.evidence?.[0]?.text;
+      if (options.prompt?.includes("[fixture:provider-rate-limit]")) {
+        throw new APICallError({
+          message: "Deterministic provider rate limit", statusCode: 429, url: "https://fixture.invalid",
+          requestBodyValues: undefined, isRetryable: false,
+        });
+      }
+      const callTool = options.toolQuery !== undefined && toolChoice?.type !== "none"
+        && tools?.some((entry) => entry.name === "searchKnowledge")
+        && !options.prompt?.includes("[fixture:skip-tool]");
+      const passages = options.toolEvidence?.() ?? options.evidence;
+      const evidence = passages?.[0]?.text;
+      const latest = prompt.findLast(({ role }) => role === "user");
+      const content = latest?.content;
+      const text = typeof content === "string" ? content : content?.find((part) => part.type === "text")?.text;
+      let attachment: string | undefined;
+      if (text?.startsWith('{"question":') && text.includes('"temporaryAttachments":')) {
+        const parsed: unknown = JSON.parse(text);
+        if (parsed && typeof parsed === "object" && "temporaryAttachments" in parsed && Array.isArray(parsed.temporaryAttachments)) {
+          const first: unknown = parsed.temporaryAttachments[0];
+          if (first && typeof first === "object" && "text" in first && typeof first.text === "string") {
+            attachment = first.text.slice(0, 300);
+          }
+        }
+      }
       const sentence = evidence?.replace(/\s+/gu, " ").split(/(?<=[.!?])\s+/u)[0]?.slice(0, 320);
-      const answer = options.evidence
+      const answer = passages?.length
         ? sentence && !options.prompt?.includes("[fixture:unsupported]") ? `${sentence} [1]` : "NO_SOURCE_EVIDENCE"
-        : options.previousQuestion
+        : attachment ?? (options.previousQuestion
           ? `You mentioned: ${options.previousQuestion}
 
 General response to ${options.prompt ?? "your question"}`
-          : `General response to ${options.prompt ?? "your question"}`;
+          : `General response to ${options.prompt ?? "your question"}`);
       type StreamResult = Awaited<ReturnType<MockLanguageModelV4["doStream"]>>;
       type StreamPart = StreamResult["stream"] extends ReadableStream<infer Part> ? Part : never;
       const chunks: StreamPart[] = [
         { type: "stream-start", warnings: [] },
-        { type: "text-start", id: "answer" },
-        ...(answer.match(/[\s\S]{1,12}/gu) ?? []).map((delta) => ({ type: "text-delta" as const, id: "answer", delta })),
-        { type: "text-end", id: "answer" },
+        ...(callTool ? [{
+          type: "tool-call" as const, toolCallId: randomUUID(), toolName: "searchKnowledge",
+          input: JSON.stringify({ query: options.toolQuery }),
+        }] : [
+          { type: "text-start" as const, id: "answer" },
+          ...(answer.match(/[\s\S]{1,12}/gu) ?? []).map((delta) => ({ type: "text-delta" as const, id: "answer", delta })),
+          { type: "text-end" as const, id: "answer" },
+        ]),
         {
           type: "finish",
-          finishReason: { unified: "stop", raw: "fixture-stop" },
+          finishReason: { unified: callTool ? "tool-calls" : "stop", raw: "fixture-stop" },
           usage: {
             inputTokens: { total: 40, noCache: 40, cacheRead: undefined, cacheWrite: undefined },
             outputTokens: { total: 30, text: 30, reasoning: undefined },

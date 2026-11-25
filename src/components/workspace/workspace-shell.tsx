@@ -1,17 +1,19 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type FormEvent, type ReactNode } from "react";
-import { ChevronRight, PanelLeft, PanelRightClose, Plus, Search } from "lucide-react";
+import { Archive, ChevronRight, MessageCircle, PanelLeft, PanelRightClose, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { ChatView, type DraftQuestion, type FirstQuestion } from "@/components/chat/chat-view";
 import { LibraryView, UploadDialog } from "@/components/documents/library-view";
 import { SourceInspector } from "@/components/documents/source-inspector";
 import { json, errorText, request } from "./client-api";
-import { MobileTabs, navigation, QuickSearch, Sidebar, type ConversationAction, type Section } from "./navigation";
+import { ConversationMenu, MobileTabs, navigation, QuickSearch, Sidebar, type ConversationAction, type Section } from "./navigation";
 import { useRemote } from "./use-remote";
+import { useMobileKeyboard } from "./use-mobile-keyboard";
 import type { Citation, CollectionItem, ConversationItem, DocumentItem, RetrievalChunk, WorkspaceSettings } from "@/lib/contracts";
 
 const LabView = dynamic(() => import("@/components/lab/lab-view"));
@@ -75,15 +77,23 @@ export function WorkspaceShell({
   const base = `/w/${workspace.id}`;
   const section: Section = navigation.find(({ id }) => pathname === `${base}/${id}`)?.id ?? "chat";
   const conversationId = section === "chat" ? readId(search.get("conversation")) : null;
+  const archiveView = section === "chat" && search.get("view") === "archive";
+  const collectionsView = section === "library" && search.get("view") === "collections";
   const documentId = readId(search.get("document"));
   const collectionId = section === "library" ? readId(search.get("collection")) : null;
   const page = Math.max(1, Math.min(1000, Number.parseInt(search.get("page") ?? "1", 10) || 1));
   const previewTrigger = useRef<HTMLElement>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  useMobileKeyboard(shell);
   const [citation, setCitation] = useState<Citation>();
   const [drawer, setDrawer] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [upload, setUpload] = useState<File[]>();
   const [action, setAction] = useState<ConversationAction>();
+  const [actionNotice, setActionNotice] = useState("");
+  const [actionError, setActionError] = useState("");
+  const [chatRevision, setChatRevision] = useState(0);
+  const archiveWrite = useRef(false);
   const [firstQuestion, setFirstQuestion] = useState<FirstQuestion>();
   const [draftVersion, setDraftVersion] = useState(0);
   const [workspaceName, setWorkspaceName] = useState(workspace.name);
@@ -95,11 +105,13 @@ export function WorkspaceShell({
   const docs = useRemote<{ documents: DocumentItem[] }>(api("/api/documents"));
   const chats = useRemote<{ conversations: ConversationItem[] }>(api("/api/conversations"));
   const settings = useRemote<WorkspaceSettings>(api("/api/workspace"));
-  const groups = useRemote<{ collections: CollectionItem[] }>(section === "library" ? api("/api/collections") : null);
+  const groups = useRemote<{ collections: CollectionItem[] }>(section !== "settings" ? api("/api/collections") : null);
   const documents = docs.data?.documents ?? emptyDocuments;
   const conversations = chats.data?.conversations ?? emptyConversations;
   const collections = groups.data?.collections ?? emptyCollections;
   const activeChat = conversations.find(({ id }) => id === conversationId);
+  const recent = conversations.filter(({ archivedAt }) => !archivedAt);
+  const archived = conversations.filter(({ archivedAt }) => archivedAt);
   const poll = documents.some(({ status }) => status !== "ready" && status !== "failed");
   const activeCitation = citation?.documentId === documentId ? citation : undefined;
   const selection = documentId ? { documentId, page, citation: activeCitation } : undefined;
@@ -173,18 +185,18 @@ export function WorkspaceShell({
     setDraftVersion((value) => value + 1);
     setDrawer(false);
     setCitation(undefined);
-    if (section === "chat") updateQuery({ conversation: null, document: null, page: null });
+    if (section === "chat") updateQuery({ conversation: null, document: null, page: null, view: null });
     else router.push(`${base}/chat`);
   }, [base, router, section]);
 
-  const startQuestion = useCallback(async ({ text, mode, documentIds }: DraftQuestion) => {
+  const startQuestion = useCallback(async ({ text, mode, documentIds, collectionIds, attachments }: DraftQuestion) => {
     const initialUrl = location.href;
     const { conversation } = await request<{ conversation: ConversationItem }>(
-      api("/api/conversations"), json("POST", { mode, documentIds }),
+      api("/api/conversations"), json("POST", { mode, documentIds, collectionIds }),
     );
     if (location.href === initialUrl) {
-      setFirstQuestion({ text, conversationId: conversation.id });
-      updateQuery({ conversation: conversation.id, document: null, page: null }, "replace");
+      setFirstQuestion({ text, conversationId: conversation.id, attachments });
+      updateQuery({ conversation: conversation.id, document: null, page: null, view: null }, "replace");
     }
     void reloadConversations();
   }, [api, reloadConversations]);
@@ -199,14 +211,47 @@ export function WorkspaceShell({
     void reloadCollections();
   }, [reloadDocuments, reloadCollections]);
 
-  const routeTitle = navigation.find(({ id }) => id === section)?.title ?? "Cognelle";
+  const actOnConversation = useCallback(async (item: ConversationAction) => {
+    setActionNotice("");
+    setActionError("");
+    if (item.kind !== "archive" && item.kind !== "restore") {
+      setAction(item);
+      return;
+    }
+    if (archiveWrite.current) return;
+    archiveWrite.current = true;
+    const archiving = item.kind === "archive";
+    const initialUrl = location.href;
+    try {
+      await request(api(`/api/conversations/${item.conversation.id}`), json("PATCH", { archived: archiving }));
+      await reloadConversations();
+      if (location.href === initialUrl && item.conversation.id === conversationId) {
+        setCitation(undefined);
+        updateQuery(archiving
+          ? { view: "archive", conversation: null, document: null, page: null }
+          : { view: null, conversation: conversationId, document: null, page: null }, "replace");
+        setChatRevision((version) => version + 1);
+      }
+      setActionNotice(archiving ? "Conversation archived." : "Conversation restored.");
+    } catch (failure) {
+      setActionError(errorText(failure));
+    } finally {
+      archiveWrite.current = false;
+    }
+  }, [api, conversationId, reloadConversations]);
+  const restoreConversation = useCallback((conversation: ConversationItem) => {
+    void actOnConversation({ kind: "restore", conversation });
+  }, [actOnConversation]);
+
+  const routeTitle = archiveView ? "Archived" : collectionsView ? "Collections" : navigation.find(({ id }) => id === section)?.title ?? "Cognelle";
+  const activeView = archiveView ? "archive" as const : collectionsView ? "collections" as const : undefined;
   const sidebarProps = {
-    section, base, workspaceName, user, conversations, activeId: conversationId, onSearch: openSearch,
-    onNew: startNewChat, onAction: setAction, shortcut,
+    section, base, workspaceName, user, conversations: recent, activeId: conversationId, activeView, onSearch: openSearch,
+    onNew: startNewChat, onAction: actOnConversation, shortcut,
   };
 
   return (
-    <div className="workspace-shell" data-sidebar={hidden ? "hidden" : "visible"} data-inspector={selection ? "open" : "closed"}
+    <div ref={shell} className="workspace-shell" data-sidebar={hidden ? "hidden" : "visible"} data-inspector={selection ? "open" : "closed"}
       style={{ "--inspector-width": inspectorWidth === "wide" ? "420px" : "340px" } as CSSProperties}>
       <a href="#workspace-main" className="skip-link">Skip to main content</a>
       <Sidebar {...sidebarProps} />
@@ -224,22 +269,30 @@ export function WorkspaceShell({
           {selection && <Button className="toolbar-inspector-close" size="icon" variant="ghost" title="Hide sources" aria-label="Hide sources" onClick={closeInspector}><PanelRightClose /></Button>}
         </header>
 
-        <div className={section === "chat" ? "workspace-content workspace-content-chat" : "workspace-content"}>
-          {section === "chat" && (
-            <ChatView key={conversationId ?? `draft-${draftVersion}`}
-              api={api} conversationId={conversationId} documents={documents}
+        {actionNotice && <span className="sr-only" role="status">{actionNotice}</span>}
+        {actionError && <p className="form-error workspace-action-error" role="alert">{actionError}</p>}
+        <div className={section === "chat" && !(archiveView && !conversationId) ? "workspace-content workspace-content-chat" : "workspace-content"}>
+          {section === "chat" && (archiveView && !conversationId ? (
+            <ArchiveView base={base} conversations={archived} loading={chats.loading} error={chats.error}
+              onAction={actOnConversation} onReload={() => void reloadConversations()} />
+          ) : (
+            <ChatView key={conversationId ? `${conversationId}-${chatRevision}` : `draft-${draftVersion}`}
+              api={api} conversationId={conversationId} documents={documents} collections={collections}
+              maxUploadBytes={settings.data?.limits.maxUploadBytes}
               documentsLoading={docs.loading} documentsError={docs.error} onReloadDocuments={libraryChanged}
               selectedChunkId={selection?.citation?.chunkId}
               firstQuestion={firstQuestion} onFirstQuestion={startQuestion} onConsumeFirstQuestion={consumeFirst}
-              onImport={openUpload} onSource={showCitation} onConversationChanged={conversationChanged} />
-          )}
+              onImport={openUpload} onSource={showCitation} onConversationChanged={conversationChanged} onRestore={restoreConversation} />
+          ))}
           {section === "library" && (
-            <LibraryView api={api} documents={documents} collections={collections} collectionId={collectionId}
-              setCollectionId={(id) => updateQuery({ collection: id }, "replace")} selectedId={documentId ?? undefined}
-              loading={docs.loading} error={docs.error ?? groups.error}
+            <LibraryView key={collectionsView ? "collections" : "library"} api={api} documents={documents}
+              collections={collections} collectionId={collectionId} collectionsView={collectionsView}
+              setCollectionId={(id) => updateQuery({ collection: id, document: null, page: null }, "replace")}
+              selectedId={documentId ?? undefined}
+              loading={docs.loading || (collectionsView && groups.loading)} error={docs.error ?? groups.error}
               onImport={openUpload} onPreview={showDocument} onReload={libraryChanged} />
           )}
-          {section === "lab" && <LabView api={api} documents={documents} onInspect={showResult} />}
+          {section === "lab" && <LabView api={api} documents={documents} collections={collections} onInspect={showResult} onSource={showCitation} />}
           {section === "settings" && <SettingsView api={api} settings={settings.data} error={settings.error}
             onReload={() => void reloadSettings()} onSaved={setWorkspaceName} />}
           {children}
@@ -255,7 +308,7 @@ export function WorkspaceShell({
       )}
       {drawer && (
         <Dialog open onOpenChange={setDrawer} title="Workspace navigation" className="navigation-dialog">
-          <Sidebar {...sidebarProps} onNavigate={() => setDrawer(false)} onAction={(item) => { setDrawer(false); setAction(item); }} />
+          <Sidebar {...sidebarProps} onNavigate={() => setDrawer(false)} onAction={(item) => { setDrawer(false); void actOnConversation(item); }} />
         </Dialog>
       )}
       {searchOpen && (
@@ -264,7 +317,9 @@ export function WorkspaceShell({
             setSearchOpen(false);
             setCitation(undefined);
             if (target === section) {
-              updateQuery(target === "chat" ? { conversation: id, document: null, page: null } : { document: id, page: null, collection: null });
+              updateQuery(target === "chat"
+                ? { conversation: id, document: null, page: null, view: null }
+                : { document: id, page: null, collection: null, view: null });
             } else {
               const param = target === "chat" ? "conversation" : "document";
               router.push(`${base}/${target}?${param}=${id}`);
@@ -277,12 +332,47 @@ export function WorkspaceShell({
       )}
       {action && (
         <ConversationDialog api={api} action={action} onClose={() => setAction(undefined)} onDone={() => {
-          if (action.kind === "delete" && action.conversation.id === conversationId) startNewChat();
+          if (action.kind === "delete" && action.conversation.id === conversationId) {
+            if (archiveView) updateQuery({ conversation: null, document: null, page: null }, "replace");
+            else startNewChat();
+          }
           setAction(undefined);
           void reloadConversations();
         }} />
       )}
     </div>
+  );
+}
+
+function ArchiveView({ base, conversations, loading, error, onAction, onReload }: {
+  base: string;
+  conversations: ConversationItem[];
+  loading: boolean;
+  error?: string;
+  onAction: (action: ConversationAction) => void;
+  onReload: () => void;
+}) {
+  return (
+    <section className="view archive-view">
+      <header className="view-heading"><div><h1>Archived conversations</h1><p>Open a conversation to read it or restore it to recent chats.</p></div></header>
+      {error && <p role="alert" className="form-error">{error} <button className="button-text" onClick={onReload}>Try again</button></p>}
+      {loading ? <div className="skeleton" aria-label="Loading archived conversations" /> : conversations.length > 0 ? (
+        <ul className="collection-directory" aria-label="Archived conversations">
+          {conversations.map((conversation) => (
+            <li className="archive-row" key={conversation.id}>
+              <Link className="collection-entry" href={`${base}/chat?view=archive&conversation=${conversation.id}`}>
+                <MessageCircle aria-hidden="true" /><span>{conversation.title}</span>
+              </Link>
+              <ConversationMenu conversation={conversation} onAction={onAction} />
+            </li>
+          ))}
+        </ul>
+      ) : !error && (
+        <div className="empty-panel"><span className="section-icon"><Archive aria-hidden="true" /></span>
+          <h2>No archived conversations</h2><p>Archive a conversation to remove it from recent chats.</p>
+        </div>
+      )}
+    </section>
   );
 }
 

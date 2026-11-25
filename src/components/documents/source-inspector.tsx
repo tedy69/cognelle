@@ -157,7 +157,7 @@ function InspectorContent({
         {documentItem && !canPreview && <Status status={documentItem.stage ?? documentItem.status} />}
         {canPreview && (
           <Button asChild size="icon" variant="ghost" className="source-download" aria-label="Download document" title="Download document">
-            <a href={url} download={documentItem?.name}><Download /></a>
+            <a href={`${url}&download=1`} download={documentItem?.name}><Download /></a>
           </Button>
         )}
       </div>

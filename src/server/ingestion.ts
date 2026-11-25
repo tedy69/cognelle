@@ -1,72 +1,14 @@
-import { access, readFile } from "node:fs/promises";
-import { Worker } from "node:worker_threads";
-import { z } from "zod";
+import type { SourceType } from "../lib/source-types";
 import { assertEmbeddingProfile, embedDocuments } from "./ai";
-import { maxExtractedCharacters, splitPages, type ExtractedPage, type PreparedChunk } from "./chunking";
+import { splitPages, type ExtractedPage, type PreparedChunk } from "./chunking";
 import { getConfig } from "./config";
 import { getPool, transaction } from "./db";
 import type { IngestionStage } from "./documents";
 import { AppError } from "./errors";
 import { logger } from "./logger";
-import { storagePath, type DocumentMime } from "./storage";
+import { parseStoredSource } from "./source-parser";
 
 export { estimateTokens, normalizePage, splitPages } from "./chunking";
-
-const parseErrors = {
-  PAGE_LIMIT: "This PDF has more pages than the workspace allows.",
-  TEXT_LIMIT: "This document contains too much text to index.",
-  NO_EXTRACTABLE_TEXT: "This PDF has no extractable text. Import a text-based PDF or TXT file.",
-  ENCRYPTED_PDF: "This PDF is password-protected. Import an unencrypted copy.",
-  INVALID_PDF: "Cognelle could not read this PDF. Export a fresh copy and retry.",
-  PARSE_TIMEOUT: "This PDF took too long to read. Try a smaller document.",
-  FILE_UNAVAILABLE: "The original upload is missing. Remove this document and import it again.",
-} as const;
-
-type ParseError = keyof typeof parseErrors;
-const parseResult = z.union([
-  z.object({ pages: z.array(z.object({ page: z.number().int().positive(), text: z.string() })) }),
-  z.object({ error: z.enum(["PAGE_LIMIT", "TEXT_LIMIT", "NO_EXTRACTABLE_TEXT", "ENCRYPTED_PDF", "INVALID_PDF"]) }),
-]);
-
-function parseFailure(code: ParseError) {
-  return new AppError(code, parseErrors[code], 422);
-}
-
-async function extractPdf(path: string, signal: AbortSignal): Promise<ExtractedPage[]> {
-  const timeout = AbortSignal.timeout(22000);
-  const combined = AbortSignal.any([signal, timeout]);
-  combined.throwIfAborted();
-  const pdfWorker = new Worker(new URL("../worker/parse-pdf.mjs", import.meta.url), {
-    workerData: { path, maxPages: getConfig().MAX_PDF_PAGES, maxCharacters: maxExtractedCharacters },
-    resourceLimits: { maxOldGenerationSizeMb: 160, maxYoungGenerationSizeMb: 32, stackSizeMb: 4 },
-  });
-  try {
-    const result = await new Promise<unknown>((resolve, reject) => {
-      const abort = () => reject(combined.reason);
-      combined.addEventListener("abort", abort, { once: true });
-      pdfWorker.once("message", (value: unknown) => {
-        combined.removeEventListener("abort", abort);
-        resolve(value);
-      });
-      pdfWorker.once("error", () => {
-        combined.removeEventListener("abort", abort);
-        reject(parseFailure("INVALID_PDF"));
-      });
-      pdfWorker.once("exit", () => {
-        combined.removeEventListener("abort", abort);
-        reject(parseFailure("INVALID_PDF"));
-      });
-    });
-    const parsed = parseResult.parse(result);
-    if ("error" in parsed) throw parseFailure(parsed.error);
-    return parsed.pages;
-  } catch (error) {
-    if (timeout.aborted && !signal.aborted) throw parseFailure("PARSE_TIMEOUT");
-    throw error;
-  } finally {
-    await pdfWorker.terminate();
-  }
-}
 
 type ActiveRun = {
   id: string;
@@ -75,29 +17,15 @@ type ActiveRun = {
   version: number;
   stage: IngestionStage;
   storageKey: string;
-  mime: DocumentMime;
+  sourceType: SourceType;
 };
 
 const runQuery = `
   SELECT r.id,r.stage,r.version,r.workspace_id AS "workspaceId",
-    r.document_id AS "documentId",d.storage_key AS "storageKey",d.mime
+    r.document_id AS "documentId",d.storage_key AS "storageKey",d.source_type AS "sourceType"
   FROM ingestion_runs r JOIN documents d ON d.id=r.document_id AND d.workspace_id=r.workspace_id
 `;
 const isActive = "r.stage NOT IN ('ready','failed') AND NOT EXISTS (SELECT 1 FROM ingestion_runs newer WHERE newer.document_id=r.document_id AND newer.version > r.version)";
-
-async function extract(run: ActiveRun, signal: AbortSignal): Promise<ExtractedPage[]> {
-  const path = storagePath(run.storageKey);
-  // An access check gives missing originals a recoverable Library state.
-  try {
-    await access(path);
-    if (run.mime === "application/pdf") return await extractPdf(path, signal);
-    const text = await readFile(path, { encoding: "utf8", signal });
-    return [{ page: null, text }];
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") throw parseFailure("FILE_UNAVAILABLE");
-    throw error;
-  }
-}
 
 async function markStage(
   run: ActiveRun, stage: IngestionStage, progress: number | null = null, failure?: AppError,
@@ -121,7 +49,7 @@ async function markStage(
 }
 
 async function publish(
-  run: ActiveRun, pages: number, profile: string, chunks: (PreparedChunk & { embedding: number[] })[],
+  run: ActiveRun, sections: ExtractedPage[], profile: string, chunks: (PreparedChunk & { embedding: number[] })[],
 ) {
   return transaction(async (client) => {
     const locked = await client.query("SELECT id FROM documents WHERE workspace_id=$1 AND id=$2 FOR UPDATE", [run.workspaceId, run.documentId]);
@@ -143,10 +71,11 @@ async function publish(
       `, [run.workspaceId, run.documentId, run.version, profile,
         JSON.stringify(batch.map(({ embedding, ...chunk }) => ({ ...chunk, embedding: JSON.stringify(embedding) })))]);
     }
+    const extractedText = run.sourceType === "docx" || run.sourceType === "csv" ? sections[0].text : null;
     await client.query(`
-      UPDATE documents SET status='ready', active_version=$2, pages=$3,
+      UPDATE documents SET status='ready', active_version=$2, pages=$3, extracted_text=$4,
         error_code=NULL,error_message=NULL,updated_at=now() WHERE id=$1
-    `, [run.documentId, run.version, pages]);
+    `, [run.documentId, run.version, sections.length, extractedText]);
     await client.query("UPDATE ingestion_runs SET stage='ready', progress=100, updated_at=now() WHERE id=$1", [run.id]);
     return true;
   });
@@ -178,11 +107,11 @@ export async function processRun(runId: string, jobSignal?: AbortSignal, retryOn
     try {
       signal.throwIfAborted();
       if (!await markStage(run, "extracting")) return;
-      const pages = await extract(run, signal);
+      const pages = await parseStoredSource(run, { signal });
       signal.throwIfAborted();
       if (!await markStage(run, "splitting")) return;
-      const chunks = await splitPages(pages);
-      if (!chunks.length) throw parseFailure("NO_EXTRACTABLE_TEXT");
+      const config = getConfig();
+      const chunks = await splitPages(pages, config.RAG_CHUNK_TOKENS, config.RAG_CHUNK_OVERLAP_TOKENS);
       const profile = await assertEmbeddingProfile();
       if (!await markStage(run, "embedding", 0)) return;
       const embedded: (PreparedChunk & { embedding: number[] })[] = [];
@@ -194,7 +123,7 @@ export async function processRun(runId: string, jobSignal?: AbortSignal, retryOn
         if (!await markStage(run, "embedding", Math.floor(embedded.length / chunks.length * 100))) return;
       }
       signal.throwIfAborted();
-      const completed = await publish(run, pages.length, profile, embedded);
+      const completed = await publish(run, pages, profile, embedded);
       if (completed) logger.info({ passages: embedded.length, pages: pages.length }, "Document indexing finished");
     } catch (error) {
       if (jobSignal?.aborted) throw jobSignal.reason;

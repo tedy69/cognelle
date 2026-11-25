@@ -1,10 +1,14 @@
 import type { UIMessage } from "ai";
+import type { SourceType } from "./source-types";
+
+export type { SourceType, TemporaryAttachment } from "./source-types";
 
 export type DocumentStatus = "queued" | "processing" | "extracting" | "splitting" | "embedding" | "ready" | "failed" | "deleting";
 export type DocumentItem = {
   id: string;
   name: string;
   mimeType: string;
+  sourceType: SourceType;
   bytes: number;
   status: DocumentStatus;
   pages: number | null;
@@ -20,13 +24,17 @@ export const intelligenceModes = ["auto", "general", "knowledge"] as const;
 export type IntelligenceMode = (typeof intelligenceModes)[number];
 export type AnswerKind = "general" | "grounded" | "abstained";
 
-export type ConversationPreferences = { mode: IntelligenceMode; documentIds: string[] | null };
+export type ConversationPreferences = { mode: IntelligenceMode; documentIds: string[] | null; collectionIds?: string[] };
+
+export type RetrievalStage = "searching" | "reviewing" | "generating";
+export type TurnSelection = { documentIds: string[] | null; collectionIds: string[]; attachmentNames: string[] };
 
 export type ConversationItem = ConversationPreferences & {
   id: string;
   title: string;
   createdAt: string;
   updatedAt: string;
+  archivedAt?: string | null;
 };
 
 export type Citation = {
@@ -50,13 +58,17 @@ export type CognelleMessage = UIMessage<{
   status?: MessageStatus;
   mode?: IntelligenceMode;
   answerKind?: AnswerKind;
-}, { sources: { sources: Citation[] } }>;
+  selection?: TurnSelection;
+}, { sources: { sources: Citation[] }; retrieval: { stage: RetrievalStage } }>;
 
 export type Strategy = "semantic" | "keyword" | "hybrid";
 export type RetrievalRequest = {
   query: string;
   strategy: Strategy;
   documentIds?: string[];
+  collectionIds?: string[];
+  sourceTypes?: SourceType[];
+  rewrite?: boolean;
   topK?: number;
   candidateCount?: number;
   rrfK?: number;
@@ -77,6 +89,7 @@ export type RetrievalResult = {
   durationMs: number;
   timings: { embeddingMs: number; semanticMs: number; keywordMs: number; fusionMs: number };
   tokenEstimate: number;
+  queryUsed?: string;
 };
 
 export type WorkspaceSettings = {
