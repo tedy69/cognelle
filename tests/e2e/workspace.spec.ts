@@ -282,10 +282,22 @@ test("compares retrieval branches and supports keyboard search, dark mode and mo
     const appearance = page.getByRole("radiogroup", { name: "Appearance" });
     await appearance.getByRole("radio", { name: "Dark", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
-    await screenshot(page, "settings-dark");
-    await page.setViewportSize({ width: 390, height: 844 });
-    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
-    await screenshot(page, "settings-mobile-dark");
+    for (const width of [1440, 320, 390]) {
+      await page.setViewportSize({ width, height: width === 1440 ? 900 : 844 });
+      await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+      const glass = page.getByRole("radiogroup", { name: "Glass material" });
+      await expect(glass.getByRole("radio")).toHaveCount(3);
+      const overflowing = await glass.locator("label > span").evaluateAll((labels) => labels.flatMap((label) => {
+        const segment = label.getBoundingClientRect();
+        const range = document.createRange();
+        range.selectNodeContents(label);
+        return Array.from(range.getClientRects()).some((line) =>
+          line.left < segment.left - 0.5 || line.right > segment.right + 0.5) ? [label.textContent] : [];
+      }));
+      expect(overflowing).toEqual([]);
+      if (width === 1440) await screenshot(page, "settings-dark");
+      if (width === 390) await screenshot(page, "settings-mobile-dark");
+    }
     await page.getByRole("button", { name: "Toggle sidebar", exact: true }).click();
     const navigationDrawer = page.getByRole("dialog", { name: "Workspace navigation" });
     await expect(navigationDrawer.getByRole("link", { name: "Library", exact: true })).toBeVisible();

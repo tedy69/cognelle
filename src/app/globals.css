@@ -809,6 +809,10 @@ kbd {
 .settings-row:has(.field) { align-items: end; }
 .settings-row dt { flex: none; }
 .settings-row dd { color: var(--text-secondary); text-align: right; }
+.appearance-group .settings-row { flex-wrap: wrap; }
+.appearance-group .segmented { min-width: 0; }
+.appearance-group .segmented label { flex: 1 1 auto; }
+.appearance-group .segmented span { height: 100%; white-space: normal; }
 .settings-section > .metadata { margin-top: 5px; }
 .settings-data { padding: 12px; color: var(--text-secondary); }
 .settings-data p + p { margin-top: 6px; }
@@ -1128,7 +1132,7 @@ html:has(.dialog-overlay, .glass-transient[data-state="open"]) .workspace-shell 
   .settings-row > dt { min-width: 0; flex: 1 1 auto; }
   .settings-row > dd { min-width: 0; }
   .appearance-group .settings-row { display: grid; justify-content: start; gap: 5px; }
-  .appearance-group .segmented { max-width: 100%; }
+  .appearance-group .segmented span { min-height: 44px; }
   .provider-row { grid-template-columns: 28px minmax(0,1fr) auto; gap: 5px; padding: 9px 6px; }
   .provider-glyph { width: 25px; height: 25px; }
   .provider-row-actions { flex-wrap: nowrap; gap: 0; }
