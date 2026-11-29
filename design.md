@@ -45,19 +45,19 @@ Use platform system fonts; do not redistribute SF Pro or SF Symbols. Lucide 16�
 Typography: app title 17/24 semibold; screen title 24/32 semibold desktop, 28/34 mobile large title where appropriate; section 16/24 semibold; navigation 13/20 medium desktop; body 14/22 desktop UI, reading 16/26, mobile UI 16/24; captions 12/18; code 13/21 monospace. Use tabular numerals for latency/usage. Avoid uppercase except small optional group label. Keep reading line length ~65–78 characters; do not shrink body to fit panes.
 
 ## 3. Materials and depth
-Keep conversation text, source previews, Library rows, Lab results, and Settings content on opaque surfaces. Use the shared material helper for navigation, the composer, and contextual overlays. A fine inset edge catches the light from above. Elevation distinguishes the composer and transient surfaces from the underlying pane.
+Keep conversation text, source previews, Library rows, Lab results, and Settings content on opaque surfaces. Float the toolbar and composer over the scrollable pane so real content can pass beneath their translucent surfaces. Directional highlights and two short shadows indicate their height above the content. Appearance selection uses a raised segment inside a recessed track, with the full option labels and native radio controls.
 
 | Variant | Base opacity | Blur when enabled | Saturation | Use |
 | --- | ---: | ---: | ---: | --- |
-| Clear | 91% | 14 px | 140% | Lightweight navigation and small floating controls |
-| Regular | 94% | 22 px | 150% | Composer and primary interaction surfaces |
-| Frosted | 97% | 30 px | 160% | Side navigation and contextual panels |
+| Clear | 66% | 13 px | 140% | Floating toolbar |
+| Regular | 74% | 18 px | 150% | Composer |
+| Frosted | 88% | 26 px | 160% | Contextual overlays |
 | Solid | 100% | None | None | Opaque fallback with the same outline and hierarchy |
 
-The material helper applies shape and tint consistently. Enable backdrop filtering only on surfaces where moving content benefits from the distinction. Transient popovers and dialogs suppress persistent backdrop filters to limit compositing. The Clear preference uses 85% opacity for lightweight surfaces and 92% for Frosted. Reduced Transparency, platform contrast preferences, and browsers without backdrop filtering use opaque bases. Do not nest filters, animate blur, or use decorative refraction. Keep a visible 2 px focus outline.
+The toolbar and composer use live blur. Sidebar and tab panel edges use the same material colors without a filter. Transient popovers and dialogs make the chrome beneath them opaque while the overlay is open, limiting simultaneous compositing. The Clear preference lowers the three filtered variants to 56%, 64%, and 80%. Reduced Transparency, platform contrast preferences, and browsers without backdrop filtering use opaque bases. Keep blur static and use a visible 2 px focus outline.
 
 ## 4. App shell and responsive behavior
-Desktop (>=1280px): left navigation 248px default (min 216, max 320), central flexible content min ~440px, optional right source inspector 340px (min 300, max 440). Toolbar 52px. App fills `100dvh`; each pane owns its scroll, not body; main content uses min-width:0/min-height:0. Sidebar collapses via toolbar and keyboard; inspector opens on source selection, never takes space when closed. Persist pane sizes locally, clamp to viewport, use keyboard-accessible resize handles or explicit size presets. At 1440px with inspector open central area ~852px. Main transcript centered max 760px with 24–32px padding.
+Desktop (>=1280px): left navigation 248px default (min 216, max 320), central flexible content min ~440px, optional right source inspector 340px (min 300, max 440). The toolbar is 48 px high with a 9 px top inset. The scroll pane reserves space for the toolbar at rest and scrolls beneath it. App fills `100dvh`; each pane owns its scroll, not body; main content uses min-width:0/min-height:0. Sidebar collapses via toolbar and keyboard; inspector opens on source selection, never takes space when closed. Persist pane sizes locally, clamp to viewport, use keyboard-accessible resize handles or explicit size presets. At 1440px with inspector open central area ~852px. Main transcript centered max 760px with 24–32px padding.
 
 ```text
 Desktop at 1440px

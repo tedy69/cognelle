@@ -532,10 +532,8 @@ function ChatSession({
             <p className="composer-note metadata" aria-live="polite">
               {preparing ? "Opening conversation…" : syncing ? "Saving the conversation…" : savingPreferences ? "Saving mode and sources…" :
                 mode === "knowledge" && activeAttachments.length ? "Temporary attachments are used in Auto and General." :
-                mode === "knowledge" && !documentsLoading && !hasSources ? "Knowledge needs ready sources to support an answer." : <>
-                  <span className="composer-note-desktop">Enter to send · Shift+Enter for a new line</span>
-                  <span className="composer-note-mobile">Return to send</span>
-                </>}
+                mode === "knowledge" && !documentsLoading && !hasSources ? "Knowledge needs ready sources to support an answer." :
+                  <span className="composer-note-desktop">Enter to send · Shift+Enter for a new line</span>}
             </p>
           </>
         )}

@@ -273,7 +273,7 @@ export function WorkspaceShell({
         onChange={(width) => savePreference("cognelle-sidebar-width", String(width))} />} />
 
       <main id="workspace-main" className="workspace-main" tabIndex={-1}>
-        <header className="toolbar glass glass-clear">
+        <header className="toolbar glass glass-clear glass-filter">
           <Button size="icon" variant="ghost" title="Toggle sidebar (Alt+Shift+B)" aria-label="Toggle sidebar" onClick={toggleSidebar}>
             <PanelLeft />
           </Button>

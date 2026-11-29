@@ -91,7 +91,7 @@ export function Sidebar({
   resize?: ReactNode;
 }) {
   return (
-    <aside className="sidebar glass glass-frosted glass-filter" aria-label="Workspace sidebar">
+    <aside className="sidebar glass glass-frosted" aria-label="Workspace sidebar">
       <div className="sidebar-top">
         <div>
           <Brand />
@@ -170,7 +170,7 @@ export function Sidebar({
 
 export function MobileTabs({ section, base }: { section: Section; base: string }) {
   return (
-    <nav className="mobile-tabs glass glass-regular glass-filter" aria-label="Workspace tabs">
+    <nav className="mobile-tabs glass glass-regular" aria-label="Workspace tabs">
       {navigation.map(({ id, title, tab, icon: Icon }) => (
         <Link key={id} href={`${base}/${id}`} title={title} aria-current={id === section ? "page" : undefined}>
           <Icon aria-hidden="true" /> {tab}
