@@ -4,9 +4,10 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import {
-  ArrowDown, ArrowDownRight, ArrowUp, ArchiveRestore, Check, CircleAlert, Copy, FileText, Folder, Paperclip, RotateCcw, Square, X,
+  ArrowDown, ArrowDownRight, ArrowUp, ArchiveRestore, Cable, Check, CircleAlert, Copy, FileText, Folder, Paperclip, RotateCcw, Square, X,
 } from "lucide-react";
 import { unavailableModelReason } from "@/components/providers/provider-labels";
+import { ProviderSetup } from "@/components/providers/provider-setup";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { CognelleMark } from "@/components/workspace/brand";
@@ -52,6 +53,8 @@ type ChatProps = {
   api: (path: string) => string;
   catalog?: IntelligenceSettings;
   onProviderSettings: () => void;
+  onModelSettings: () => void;
+  onCatalogChanged: () => Promise<void>;
   conversationId: string | null;
   documents: DocumentItem[];
   collections: CollectionItem[];
@@ -102,7 +105,8 @@ async function chatFetch(input: Parameters<typeof fetch>[0], init?: Parameters<t
 }
 
 function ChatSession({
-  api, catalog, onProviderSettings, conversationId, documents, collections, maxUploadBytes, documentsLoading, documentsError, onReloadDocuments,
+  api, catalog, onProviderSettings, onModelSettings, onCatalogChanged, conversationId, documents, collections,
+  maxUploadBytes, documentsLoading, documentsError, onReloadDocuments,
   selectedChunkId, firstQuestion, initialMessages, initialConversation, onFirstQuestion, onConsumeFirstQuestion,
   onImport, onSource, onConversationChanged, onRestore,
 }: ChatProps & { initialMessages: CognelleMessage[]; initialConversation?: ConversationItem }) {
@@ -114,6 +118,7 @@ function ChatSession({
   const [attachments, setAttachments] = useState<TemporaryAttachment[]>(firstQuestion?.attachments ?? []);
   const [clock, setClock] = useState(() => Date.now());
   const [attachmentDialog, setAttachmentDialog] = useState(false);
+  const [providerSetup, setProviderSetup] = useState(false);
   const [removingAttachment, setRemovingAttachment] = useState<string>();
   const [savingPreferences, setSavingPreferences] = useState(false);
   const [preparing, setPreparing] = useState(false);
@@ -125,6 +130,7 @@ function ChatSession({
   const viewport = useRef<HTMLDivElement>(null);
   const composerArea = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
+  const setupReturnFocus = useRef<HTMLElement | null>(null);
   const atBottom = useRef(true);
   const submission = useRef(false);
   const preferenceWrite = useRef(false);
@@ -278,6 +284,7 @@ function ChatSession({
   const inputDisabled = controlsDisabled || savingPreferences;
   const maySend = draft.trim().length > 0 && !inputDisabled && selectedModel?.available !== false;
   const examples = mode === "knowledge" ? knowledgeExamples : generalExamples;
+  const needsSetup = !conversationId && !!catalog?.providers.length && selectedModel?.available === false;
 
   async function updatePreferences(change: Partial<ConversationPreferences>) {
     if (inputDisabled || submission.current || preferenceWrite.current) return;
@@ -365,15 +372,27 @@ function ChatSession({
             {archived ? <h1>No messages</h1> : (
               <>
                 <h1>What are you curious about?</h1>
-                <p>Ask anything or explore your knowledge.</p>
-                <div className="prompt-examples" aria-label="Example questions">
-                  <p>Example questions</p>
-                  {examples.map((example) => (
-                    <button key={example} onClick={() => { setDraft(example); composer.current?.focus(); }}>
-                      <span>{example}</span><ArrowDownRight aria-hidden="true" />
-                    </button>
-                  ))}
-                </div>
+                {needsSetup ? (
+                  <>
+                    <p>Connect a provider to send your first question.</p>
+                    <Button className="ask-provider-setup" variant="default" onClick={() => {
+                      setupReturnFocus.current = null;
+                      setProviderSetup(true);
+                    }}><Cable aria-hidden="true" /> Connect an AI provider</Button>
+                  </>
+                ) : (
+                  <>
+                    <p>Ask anything or explore your knowledge.</p>
+                    <div className="prompt-examples" aria-label="Example questions">
+                      <p>Example questions</p>
+                      {examples.map((example) => (
+                        <button key={example} onClick={() => { setDraft(example); composer.current?.focus(); }}>
+                          <span>{example}</span><ArrowDownRight aria-hidden="true" />
+                        </button>
+                      ))}
+                    </div>
+                  </>
+                )}
               </>
             )}
           </div>
@@ -523,7 +542,7 @@ function ChatSession({
                 )}
               </div>
             </form>
-            {selectedModel?.available === false && !busy && (
+            {selectedModel?.available === false && !busy && !needsSetup && (
               <div className="composer-provider-notice">
                 <span>{catalog?.installation || catalog?.models.some((model) => model.modelType === "chat" && unavailableModelReason(model, catalog.connections) === null)
                   ? "Choose an available model to send." : "Connect an AI provider to send messages."}</span>
@@ -543,6 +562,15 @@ function ChatSession({
         <TemporaryAttachmentDialog api={api} remaining={attachmentLimit - activeAttachments.length}
           maxBytes={maxUploadBytes} onClose={() => setAttachmentDialog(false)}
           onAttach={(added) => setAttachments((previous) => [...previous, ...added])} />
+      )}
+      {providerSetup && catalog && (
+        <ProviderSetup catalog={catalog} api={api} onChanged={onCatalogChanged} onSettings={onProviderSettings} onModels={onModelSettings}
+          restoreFocus={setupReturnFocus} onClose={() => setProviderSetup(false)} onDone={() => {
+            setupReturnFocus.current = composer.current;
+            setPreferences((previous) => previous ? { ...previous, modelId: null } : previous);
+            if (mode !== "knowledge" || hasSources) setDraft((previous) => previous || examples[0]);
+            setProviderSetup(false);
+          }} />
       )}
     </section>
   );

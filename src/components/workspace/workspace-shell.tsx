@@ -294,6 +294,7 @@ export function WorkspaceShell({
           ) : (
             <ChatView key={conversationId ? `${conversationId}-${chatRevision}` : `draft-${draftVersion}`}
               api={api} catalog={catalog.data} onProviderSettings={openProviderSettings}
+              onCatalogChanged={reloadCatalog} onModelSettings={() => navigateSettings("models")}
               conversationId={conversationId} documents={documents} collections={collections}
               maxUploadBytes={settings.data?.limits.maxUploadBytes}
               documentsLoading={docs.loading} documentsError={docs.error} onReloadDocuments={libraryChanged}

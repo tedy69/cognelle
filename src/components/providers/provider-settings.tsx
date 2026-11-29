@@ -8,6 +8,7 @@ import { Dialog } from "@/components/ui/dialog";
 import { errorText, json, request } from "@/components/workspace/client-api";
 import type { IntelligenceSettings, ProviderConnection, ProviderType } from "@/lib/ai-providers";
 import { keyLinks, providerLabels, providerStatuses, unavailableModelReason } from "./provider-labels";
+import { ProviderKeyInput, ProviderSelect, ProviderUrlInput } from "./provider-fields";
 
 type EditAction = { kind: "create" } | { kind: "edit" | "replace" | "disconnect"; connection: ProviderConnection };
 
@@ -174,14 +175,8 @@ function ProviderEditor({ edit, api, catalog, onClose, onSaved }: {
       description={deleting && connection ? `${connection.displayName} and its stored credentials will be removed. Conversation history keeps the model used for each answer.` : undefined}>
       <form method="post" className="dialog-form" onSubmit={(event) => void submit(event)}>
         {creating && (
-          <label className="field">Provider
-            <select value={provider} onChange={({ target }) => {
-              const found = catalog.providers.find(({ id }) => id === target.value);
-              if (found) { setProvider(found.id); setBaseUrl(""); }
-            }} disabled={pending}>
-              {catalog.providers.map(({ id, label, keyRequired }) => <option key={id} value={id} disabled={keyRequired && !catalog.credentialStorageConfigured}>{label}</option>)}
-            </select>
-          </label>
+          <ProviderSelect providers={catalog.providers} value={provider} credentialsConfigured={catalog.credentialStorageConfigured}
+            onChange={(value) => { setProvider(value); setBaseUrl(""); }} disabled={pending} />
         )}
         {!deleting && !replacing && (
           <>
@@ -190,20 +185,11 @@ function ProviderEditor({ edit, api, catalog, onClose, onSaved }: {
                 onChange={({ target }) => setDisplayName(target.value)} />
             </label>
             {definition?.baseUrlRequired && (
-              <label className="field">Base URL
-                <input type="url" placeholder="https://example.com/v1" autoCapitalize="none" spellCheck={false} value={baseUrl}
-                  onChange={({ target }) => setBaseUrl(target.value)} required disabled={pending} />
-                <small>Local addresses require administrator approval.</small>
-              </label>
+              <ProviderUrlInput value={baseUrl} onChange={setBaseUrl} disabled={pending} />
             )}
           </>
         )}
-        {showKey && (
-          <label className="field">API key
-            <input type="password" name="apiKey" autoComplete="new-password" spellCheck={false} autoCapitalize="none"
-              required={replacing || definition?.keyRequired} disabled={pending} maxLength={2048} />
-          </label>
-        )}
+        {showKey && <ProviderKeyInput required={replacing || !!definition?.keyRequired} disabled={pending} />}
         {showKey && credentials && (
           <a className="provider-key-link" href={credentials} target="_blank" rel="noreferrer">Manage API keys <ExternalLink aria-hidden="true" /></a>
         )}

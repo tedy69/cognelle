@@ -2,6 +2,8 @@
 
 Cognelle stores connections per account. Each connection holds a provider type, name, optional custom endpoint, and encrypted credentials. An account can keep multiple connections to the same provider. The server resolves an authorized connection separately for each request into an AI SDK client.
 
+In an empty chat without an available model, choose **Connect an AI provider**. Cognelle checks the key by requesting the provider’s model list. Choose a default chat model to return to the composer with a sample question ready. The connection step sends no chat prompt. If your provider does not expose model discovery, use **AI Providers** and **Models** in Settings to configure it manually.
+
 ## Connect a provider
 
 Open **Settings → AI Providers → Add Provider**. Name the connection, supply the provider key or approved local endpoint, and test or refresh the connection. In **Models**, use discovered identifiers or register a model manually when the provider supplies no useful catalog. Favorites and enabled states are personal. The model picker in Ask changes the generation model independently of Auto, General, and Knowledge.

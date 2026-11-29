@@ -5,7 +5,7 @@ import { AppError, missing } from "../../errors";
 import { discoverProviderModels, validModelIdentifier } from "./catalog";
 import { normalizeProviderError } from "./errors";
 import { createEmbeddingModel, createLanguageModel } from "./registry";
-import { connectionConfig, getConnectionRecord, getModelRecord, listModels, markConnectionResult, saveDiscoveredModels } from "./repository";
+import { connectionConfig, createConnection, getConnectionRecord, getModelRecord, listModels, markConnectionResult, saveDiscoveredModels } from "./repository";
 
 const apiKey = z.string().min(1).max(2048).refine((value) => !/\s|[\u0000-\u001f\u007f]/u.test(value));
 const baseUrl = z.string().trim().min(1).max(2048);
@@ -14,9 +14,10 @@ const timeoutMs = z.number().int().min(3000).max(75000);
 const optionalBoolean = z.boolean().nullable().optional();
 const tokenCount = z.number().int().positive().max(10_000_000).nullable().optional();
 
-export const createProviderInput = z.object({
+const providerFields = z.object({
   provider: z.enum(providerTypes), displayName, baseUrl: baseUrl.optional(), apiKey: apiKey.optional(), timeoutMs: timeoutMs.optional(),
 }).strict();
+export const createProviderInput = providerFields.extend({ discover: z.boolean().optional() });
 
 export const updateProviderInput = z.object({
   displayName: displayName.optional(), baseUrl: baseUrl.nullable().optional(), apiKey: apiKey.nullable().optional(),
@@ -52,6 +53,20 @@ export const preferencesInput = z.object({
 export const testProviderInput = z.object({ modelId: z.uuid().optional() }).strict();
 
 const activeCatalogChecks = new Set<string>();
+
+export async function connectAndDiscover(userId: string, { provider, ...input }: z.infer<typeof providerFields>, signal: AbortSignal) {
+  const key = `setup:${userId}`;
+  if (activeCatalogChecks.has(key) || activeCatalogChecks.size >= 4) {
+    throw new AppError("PROVIDER_VALIDATION_BUSY", "A provider check is already in progress. Try again shortly.", 429);
+  }
+  activeCatalogChecks.add(key);
+  try {
+    const connection = await createConnection(userId, provider, input, signal);
+    return { connection, models: await listModels(userId, connection.id) };
+  } finally {
+    activeCatalogChecks.delete(key);
+  }
+}
 
 export async function checkProvider(
   userId: string, connectionId: string,

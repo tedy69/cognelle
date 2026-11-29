@@ -13,7 +13,7 @@ Cognelle is a self-hosted AI intelligence workspace that combines everyday chat 
 [Create a hosted account](https://cognelle.169-58-68-189.sslip.io/signup) or [run Cognelle locally](#run-with-docker-compose).
 
 1. Create an account to open your personal workspace.
-2. Open **Settings → AI Providers**, connect a provider with your own API key, and choose a chat model.
+2. Choose **Connect an AI provider** in Cognelle Ask. Check your key and choose a default chat model.
 3. Ask a question in **Cognelle Ask**. To try citations, configure an embedding model under **Knowledge & Embeddings**, then index a sample document and select **Knowledge** in the composer.
 
 ## Features

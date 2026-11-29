@@ -5,8 +5,9 @@ import type {
 } from "@/lib/ai-providers";
 import { getPool, transaction } from "../../db";
 import { AppError, missing } from "../../errors";
-import { modelCapabilities, unknownCapabilities, validModelIdentifier, type DiscoveredModel } from "./catalog";
+import { discoverProviderModels, modelCapabilities, unknownCapabilities, validModelIdentifier, type DiscoveredModel } from "./catalog";
 import { credentialStorageConfigured, encryptCredential, rewrapCredential, type CredentialContext, type EncryptedCredential } from "./credentials";
+import { normalizeProviderError } from "./errors";
 import { customProvider, providerDefinition, providerDefinitions, type ProviderConfig } from "./registry";
 import { getInstallationChatModel } from "./installation";
 import { parseProviderEndpoint, resolveProviderAddresses } from "./transport";
@@ -121,13 +122,19 @@ function credentialContext(userId: string, connectionId: string, provider: Provi
   return { userId, connectionId, provider };
 }
 
-export async function createConnection(userId: string, provider: ProviderType, input: ConnectionInput) {
+export async function createConnection(userId: string, provider: ProviderType, input: ConnectionInput, discoverySignal?: AbortSignal) {
   if (providerDefinition(provider).keyRequired && !input.apiKey) {
     throw new AppError("PROVIDER_CREDENTIAL_REQUIRED", "Enter an API key for this provider.", 422);
   }
   const baseUrl = await getDefinedBaseUrl(provider, input.baseUrl);
   const id = randomUUID();
+  const timeoutMs = input.timeoutMs ?? 30000;
   const credential = input.apiKey ? encryptCredential(input.apiKey, credentialContext(userId, id, provider)) : null;
+  const discovered = discoverySignal
+    ? await discoverProviderModels({ provider, baseUrl, apiKey: input.apiKey ?? undefined, timeoutMs }, { signal: discoverySignal })
+      .catch((error) => { throw normalizeProviderError(error, provider); })
+    : undefined;
+  discoverySignal?.throwIfAborted();
   return transaction(async (client) => {
     await client.query('SELECT id FROM "user" WHERE id=$1 FOR UPDATE', [userId]);
     const count = await client.query<{ count: number }>("SELECT count(*)::int AS count FROM ai_provider_connections WHERE user_id=$1", [userId]);
@@ -137,8 +144,10 @@ export async function createConnection(userId: string, provider: ProviderType, i
         encryption_nonce,authentication_tag,encryption_key_version,credential_last_four,timeout_ms)
       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING ${publicConnectionColumns}
     `, [id, userId, provider, input.displayName, baseUrl, credential?.encryptedApiKey, credential?.encryptionNonce,
-      credential?.authenticationTag, credential?.encryptionKeyVersion, credential?.credentialLastFour, input.timeoutMs ?? 30000]);
-    return publicConnection(row);
+      credential?.authenticationTag, credential?.encryptionKeyVersion, credential?.credentialLastFour, timeoutMs]);
+    return discovered
+      ? writeDiscoveredModels(client, userId, id, discovered.models, false)
+      : publicConnection(row);
   });
 }
 
@@ -223,11 +232,16 @@ export async function saveDiscoveredModels(record: ConnectionRecord, models: Dis
     if (current.updatedAt !== record.updatedAt) {
       throw new AppError("PROVIDER_CONNECTION_CHANGED", "This provider connection changed. Refresh its models again.", 409);
     }
-    if (complete) {
-      await client.query("UPDATE ai_models SET available=false WHERE user_id=$1 AND provider_connection_id=$2 AND source='discovered'", [record.userId, record.id]);
-    }
-    if (models.length) {
-      await client.query(`
+    return writeDiscoveredModels(client, record.userId, record.id, models, complete);
+  });
+}
+
+async function writeDiscoveredModels(client: PoolClient, userId: string, connectionId: string, models: DiscoveredModel[], complete: boolean) {
+  if (complete) {
+    await client.query("UPDATE ai_models SET available=false WHERE user_id=$1 AND provider_connection_id=$2 AND source='discovered'", [userId, connectionId]);
+  }
+  if (models.length) {
+    await client.query(`
         INSERT INTO ai_models(user_id,provider_connection_id,external_model_id,display_name,model_type,capabilities,
           embedding_dimensions,available,source,discovered_at)
         SELECT $1,$2,t."externalModelId",t."displayName",t."modelType",t.capabilities,t."embeddingDimensions",t.available,'discovered',now()
@@ -238,14 +252,13 @@ export async function saveDiscoveredModels(record: ConnectionRecord, models: Dis
           embedding_dimensions=coalesce(ai_models.embedding_dimensions,excluded.embedding_dimensions),
           available=excluded.available,discovered_at=now(),updated_at=now()
         WHERE ai_models.source='discovered'
-      `, [record.userId, record.id, JSON.stringify(models)]);
-    }
-    const { rows: [row] } = await client.query<ProviderConnectionRow>(`
-      UPDATE ai_provider_connections SET status='connected',last_discovered_at=now(),last_validated_at=now(),last_error=NULL
-      WHERE user_id=$1 AND id=$2 RETURNING ${publicConnectionColumns}
-    `, [record.userId, record.id]);
-    return publicConnection(row);
-  });
+    `, [userId, connectionId, JSON.stringify(models)]);
+  }
+  const { rows: [row] } = await client.query<ProviderConnectionRow>(`
+    UPDATE ai_provider_connections SET status='connected',last_discovered_at=now(),last_validated_at=now(),last_error=NULL
+    WHERE user_id=$1 AND id=$2 RETURNING ${publicConnectionColumns}
+  `, [userId, connectionId]);
+  return publicConnection(row);
 }
 
 export async function getModelRecord(userId: string, modelId: string, db: Database = getPool()) {

@@ -496,6 +496,7 @@ kbd {
 .ask-mark svg { width: 38px; height: 38px; }
 .ask-empty h1 { margin-bottom: 7px; }
 .ask-empty > p { max-width: 47ch; color: var(--text-secondary); }
+.ask-provider-setup { margin-top: 16px; }
 .prompt-examples { width: min(390px, 100%); margin: 30px auto 0; text-align: left; }
 .prompt-examples > p { margin: 0 0 7px 2px; color: var(--text-muted); font-weight: 600; font-size: 12px; }
 .prompt-examples button {
