@@ -7,6 +7,7 @@ const schema = z.object({
   DATABASE_URL: z.string().url(),
   BETTER_AUTH_SECRET: z.string().min(32),
   BETTER_AUTH_URL: z.string().url().default("http://localhost:3000"),
+  COGNELLE_PUBLIC_SIGNUP: z.enum(["true", "false"]).default("false").transform((value) => value === "true"),
   PUBLIC_APP_URL: z.string().url().optional(),
   GOOGLE_GENERATIVE_AI_API_KEY: z.string().min(1).optional(),
   RAG_PROVIDER: z.enum(["gemini", "test"]).default("gemini"),

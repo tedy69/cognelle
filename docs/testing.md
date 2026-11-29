@@ -20,6 +20,16 @@ TEST_DATABASE_URL="$DATABASE_URL" pnpm test:integration
 
 The integration tests use the deterministic provider and a temporary private upload directory. They cover sources, attachment ownership, legacy records, quota accounting, user-scoped provider catalogs and ciphertext, key rotation, and embedding migration. Managed embedding cases use two separate profiles and verify that the earlier profile remains searchable until the migration is complete.
 
+## Public sign-up
+
+On a disposable instance, set `COGNELLE_PUBLIC_SIGNUP=true`. Run the sign-up browser spec with the matching expectation.
+
+```sh
+COGNELLE_E2E_PUBLIC_SIGNUP=true pnpm test:e2e signup
+```
+
+Set both variables to `false` and repeat to verify private installations. Use `COGNELLE_E2E_URL` to point Playwright at the instance.
+
 ## Browser journeys
 
 Use a separate local app and worker with `RAG_PROVIDER=test` and `COGNELLE_ALLOW_TEST_PROVIDER=true`. Set `DAILY_MESSAGE_LIMIT=12` for the test instance. Provision two fresh disposable accounts via `pnpm user:create` and pass their credentials through these environment variables.

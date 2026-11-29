@@ -6,6 +6,18 @@
 
 Cognelle is a self-hosted AI intelligence workspace that combines everyday chat with personal knowledge retrieval. Start chatting with an empty Library. Import sources when you want to search and cite your own material.
 
+![Cognelle Ask showing a sourced answer and the cited PDF page in the Sources panel](docs/images/cognelle-workspace.webp)
+
+## Try Cognelle
+
+[Create a hosted account](https://cognelle.169-58-68-189.sslip.io/signup) or [run Cognelle locally](#run-with-docker-compose).
+
+1. Create an account to open your personal workspace.
+2. Open **Settings → AI Providers**, connect a provider with your own API key, and choose a chat model.
+3. Ask a question in **Cognelle Ask**. To try citations, configure an embedding model under **Knowledge & Embeddings**, then index a sample document and select **Knowledge** in the composer.
+
+## Features
+
 - **Cognelle Ask** switches between your connected chat models while preserving history, intelligence mode, and source selection. General answers directly. Auto retrieves when relevant. Knowledge requires cited support.
 - **AI Providers** manages personal provider connections and write-only credentials. Discover models, register missing identifiers, and choose your defaults in Settings. The app can run with no installation-wide model key.
 - **Temporary attachments** let you share files with a question in Auto or General. Their extracted text expires after 24 hours. Use Library import to index a file.
@@ -21,7 +33,7 @@ Requires Docker Engine with the Compose plugin. Generate independent values with
 1. Copy `.env.example` to `.env`. Set `BETTER_AUTH_SECRET`, `POSTGRES_PASSWORD`, and `POSTGRES_ADMIN_PASSWORD`. For local use, set `BETTER_AUTH_URL` and `PUBLIC_APP_URL` to `http://127.0.0.1:3185`.
 2. Set a persistent `AI_CREDENTIAL_ENCRYPTION_KEY` to allow users to store keys in Settings. Installation-wide generation and embedding credentials are optional. See [provider configuration](docs/providers.md).
 3. Start the database, run the migration, and start both processes with `docker compose up -d --build --wait`.
-4. Provision an account. Run `docker compose run --rm -e COGNELLE_ACCOUNT_EMAIL -e COGNELLE_ACCOUNT_NAME -e COGNELLE_ACCOUNT_PASSWORD worker node --import tsx scripts/provision.ts` with the three variables set in your shell. Provisioning requires a password of 12–128 characters.
+4. Provision an account. Run `docker compose run --rm -e COGNELLE_ACCOUNT_EMAIL -e COGNELLE_ACCOUNT_NAME -e COGNELLE_ACCOUNT_PASSWORD worker node --import tsx scripts/provision.ts` with the three variables set in your shell. Alternatively, set `COGNELLE_PUBLIC_SIGNUP=true` in `.env`, start or recreate the app with `docker compose up -d app`, and create an account at `/signup`. Passwords require 12–128 characters.
 5. Open the configured URL and sign in. Cognelle creates the personal workspace on first sign-in. Open **Settings → AI Providers** to add a connection, or use the installation model made available by your administrator.
 
 For a host installation, point `.env` at PostgreSQL 17 with pgvector, set the app URLs to the host dev origin, then run `pnpm install --frozen-lockfile`, `pnpm db:migrate` and `pnpm user:create`. Run `pnpm worker` and `pnpm dev` in separate terminals. For a standalone host build, run `pnpm build` then `pnpm start`, with `PORT` and the app URLs set to the same origin.

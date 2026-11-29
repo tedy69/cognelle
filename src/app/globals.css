@@ -218,6 +218,7 @@ input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color:
 .auth-card h1 { font-size: 24px; line-height: 32px; letter-spacing: -.04em; font-weight: 650; }
 .auth-card form { display: grid; gap: 14px; }
 .auth-card input, .auth-card .button { min-height: 42px; }
+.auth-alternate { color: var(--text-secondary); font-size: 14px; text-align: center; }
 
 .workspace-shell {
   height: 100dvh;

@@ -1,4 +1,5 @@
 import { betterAuth } from "better-auth";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { and, eq } from "drizzle-orm";
 import { z } from "zod";
 import { getConfig } from "./config";
@@ -13,17 +14,34 @@ function createAuth() {
     database: getPool(),
     baseURL: config.BETTER_AUTH_URL,
     secret: config.BETTER_AUTH_SECRET,
-    emailAndPassword: { enabled: true, disableSignUp: true, minPasswordLength: 12, maxPasswordLength: 128 },
+    emailAndPassword: {
+      enabled: true,
+      disableSignUp: !config.COGNELLE_PUBLIC_SIGNUP,
+      minPasswordLength: 12,
+      maxPasswordLength: 128,
+    },
+    hooks: {
+      before: createAuthMiddleware(async (ctx) => {
+        if (ctx.path !== "/sign-up/email" || !config.COGNELLE_PUBLIC_SIGNUP) return;
+        const name = z.string().trim().min(1).max(100).safeParse(ctx.body?.name);
+        if (!name.success) throw new APIError("BAD_REQUEST", { message: "Enter a name of 1–100 characters." });
+        return { context: { body: { ...ctx.body, name: name.data } } };
+      }),
+    },
     advanced: {
       database: { generateId: "uuid" },
       useSecureCookies: new URL(config.BETTER_AUTH_URL).protocol === "https:",
+      ipAddress: { ipAddressHeaders: ["x-forwarded-for"] },
     },
     rateLimit: {
       enabled: true,
       storage: "database",
       window: 60,
       max: 80,
-      ...(config.RAG_PROVIDER === "test" && { customRules: { "/sign-in/email": { window: 60, max: 30 } } }),
+      customRules: {
+        "/sign-up/email": { window: 60, max: 5 },
+        ...(config.RAG_PROVIDER === "test" && { "/sign-in/email": { window: 60, max: 30 } }),
+      },
     },
     telemetry: { enabled: false },
   });

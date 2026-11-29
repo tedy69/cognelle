@@ -1,10 +1,14 @@
 import type { Metadata } from "next";
+import Link from "next/link";
+import { connection } from "next/server";
+import { AccountForm } from "@/components/auth/account-form";
 import { Brand } from "@/components/workspace/brand";
-import { SignInForm } from "./sign-in-form";
+import { getConfig } from "@/server/config";
 
 export const metadata: Metadata = { title: "Sign in" };
 
-export default function SignInPage() {
+export default async function SignInPage() {
+  await connection();
   return (
     <main className="auth-screen">
       <section className="auth-card" aria-labelledby="sign-in-heading">
@@ -13,7 +17,10 @@ export default function SignInPage() {
           <h1 id="sign-in-heading">Sign in</h1>
           <p>Open your personal knowledge workspace.</p>
         </div>
-        <SignInForm />
+        <AccountForm />
+        {getConfig().COGNELLE_PUBLIC_SIGNUP && (
+          <p className="auth-alternate">New to Cognelle? <Link className="button-text" href="/signup">Create an account</Link></p>
+        )}
       </section>
     </main>
   );
