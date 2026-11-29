@@ -1,3 +1,5 @@
+<img src="src/app/icon.svg" width="64" height="64" alt="">
+
 # Cognelle
 
 **Knowledge, thoughtfully connected.** Your personal intelligence workspace.
@@ -40,5 +42,9 @@ docker compose --env-file .env.example config --quiet
 Database integration, browser, evaluation, and optional Gemini checks need environment-specific fixtures. See [test setup](docs/testing.md), the [verification report](docs/verification.md), and the [retrieval evaluation](docs/evaluation.md).
 
 The selected generation provider receives questions, bounded conversation context, and any passages or attachments used for that answer. The workspace’s embedding provider receives indexing text and retrieval queries. Providers set their own billing and data-handling terms. [Provider configuration](docs/providers.md) · [Credential and network security](docs/security.md)
+
+## Contribute
+
+Fork Cognelle, open an issue, or submit a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for setup and checks and [SECURITY.md](SECURITY.md) for private vulnerability reporting.
 
 Cognelle is MIT-licensed. See [LICENSE](LICENSE).

@@ -4,11 +4,12 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { useChat } from "@ai-sdk/react";
 import { DefaultChatTransport } from "ai";
 import {
-  ArrowDown, ArrowDownRight, ArrowUp, ArchiveRestore, Check, CircleAlert, Copy, FileText, Folder, Paperclip, RotateCcw, Square, Waypoints, X,
+  ArrowDown, ArrowDownRight, ArrowUp, ArchiveRestore, Check, CircleAlert, Copy, FileText, Folder, Paperclip, RotateCcw, Square, X,
 } from "lucide-react";
 import { unavailableModelReason } from "@/components/providers/provider-labels";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
+import { CognelleMark } from "@/components/workspace/brand";
 import { ScopePicker, scopedReadyCount } from "@/components/workspace/scope-picker";
 import { errorText, json, request, RequestError } from "@/components/workspace/client-api";
 import { useRemote } from "@/components/workspace/use-remote";
@@ -360,7 +361,7 @@ function ChatSession({
       }}>
         {messages.length === 0 ? (
           <div className="ask-empty">
-            <span className="ask-mark" aria-hidden="true"><Waypoints strokeWidth={1.5} /></span>
+            <span className="ask-mark" aria-hidden="true"><CognelleMark /></span>
             {archived ? <h1>No messages</h1> : (
               <>
                 <h1>What are you curious about?</h1>
@@ -397,7 +398,7 @@ function ChatSession({
 
               return (
                 <article key={message.id} className="message-assistant" aria-label="Cognelle answer">
-                  <div className="answer-label"><Waypoints aria-hidden="true" />
+                  <div className="answer-label"><CognelleMark />
                     <span>{kind ? answerLabels[kind] : "Cognelle"}</span>
                     {message.metadata?.model && <span className="assistant-model metadata" title={message.metadata.model.id}>{message.metadata.model.name}</span>}
                   </div>

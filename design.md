@@ -40,7 +40,9 @@ Avoid applying translucent color to small text. Test actual blended surfaces and
   --ease-standard: cubic-bezier(.2,.75,.25,1);
 }
 ```
-Use platform system fonts; do not redistribute SF Pro or SF Symbols. Lucide 16–20px, 1.6–1.8 stroke width, consistent optical alignment. Use a single icon family. No external font calls required.
+The Cognelle mark is a custom C with a rounded spine and three angled page edges. Use it in the sidebar, sign-in, Ask, and assistant labels. The [app icon](src/app/icon.svg) sets the mark in white on a solid system-blue tile for browser tabs and repository use.
+
+Use platform system fonts. Lucide supplies functional icons at 16–20px with 1.6–1.8px strokes and consistent optical alignment. No external font calls required.
 
 Typography: app title 17/24 semibold; screen title 24/32 semibold desktop, 28/34 mobile large title where appropriate; section 16/24 semibold; navigation 13/20 medium desktop; body 14/22 desktop UI, reading 16/26, mobile UI 16/24; captions 12/18; code 13/21 monospace. Use tabular numerals for latency/usage. Avoid uppercase except small optional group label. Keep reading line length ~65–78 characters; do not shrink body to fit panes.
 
