@@ -1,13 +1,15 @@
 "use client";
 
 import Link from "next/link";
-import { useId, useRef, useState, type KeyboardEvent } from "react";
-import { Archive, ArchiveRestore, BookOpen, Ellipsis, FlaskConical, Folders, MessageCircle, Pencil, Plus, Search, Settings, Trash2 } from "lucide-react";
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { Archive, ArchiveRestore, BookOpen, Box, Cable, ChevronDown, ChevronRight, Ellipsis, FlaskConical, Folders, MessageCircle, Pencil, Plus, Search, Settings, Trash2 } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
+import { unavailableModelReason } from "@/components/providers/provider-labels";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { Brand } from "./brand";
-import type { ConversationItem, DocumentItem } from "@/lib/contracts";
+import type { IntelligenceSettings } from "@/lib/ai-providers";
+import type { CollectionItem, ConversationItem, DocumentItem } from "@/lib/contracts";
 
 export const navigation = [
   { id: "chat", title: "Cognelle Ask", tab: "Ask", icon: MessageCircle },
@@ -25,15 +27,34 @@ export function ConversationMenu({
   conversation: ConversationItem;
   onAction: (action: ConversationAction) => void;
 }) {
+  const [sheetOpen, setSheetOpen] = useState(false);
+  const launch = useRef<HTMLButtonElement>(null);
+  const archiveKind = conversation.archivedAt ? "restore" : "archive";
+  const act = (kind: ConversationAction["kind"]) => {
+    setSheetOpen(false);
+    onAction({ kind, conversation });
+  };
   return (
+    <>
+    <Button ref={launch} variant="ghost" size="icon" className="conversation-actions-mobile" aria-label={`Actions for ${conversation.title}`}
+      aria-haspopup="dialog" onClick={() => setSheetOpen(true)}><Ellipsis /></Button>
+    <Dialog open={sheetOpen} onOpenChange={setSheetOpen} title="Conversation actions" className="mobile-sheet" description={conversation.title} restoreFocus={launch}>
+      <div className="conversation-sheet-actions">
+        <Button variant="ghost" onClick={() => act("rename")}><Pencil /> Rename</Button>
+        <Button variant="ghost" onClick={() => act(archiveKind)}>
+          {conversation.archivedAt ? <><ArchiveRestore /> Restore conversation</> : <><Archive /> Archive conversation</>}
+        </Button>
+        <Button variant="ghost" className="danger-text" onClick={() => act("delete")}><Trash2 /> Delete conversation</Button>
+      </div>
+    </Dialog>
     <DropdownMenu.Root>
       <DropdownMenu.Trigger asChild>
-        <Button variant="ghost" size="icon" aria-label={`Actions for ${conversation.title}`} title="Conversation actions">
+        <Button variant="ghost" size="icon" className="conversation-actions-desktop" aria-label={`Actions for ${conversation.title}`} title="Conversation actions">
           <Ellipsis />
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content className="menu-panel" align="start" sideOffset={5}>
+        <DropdownMenu.Content className="menu-panel glass glass-frosted glass-filter glass-transient" align="start" sideOffset={5}>
           <DropdownMenu.Item className="menu-item" onSelect={() => onAction({ kind: "rename", conversation })}>
             <Pencil /> Rename
           </DropdownMenu.Item>
@@ -48,11 +69,12 @@ export function ConversationMenu({
         </DropdownMenu.Content>
       </DropdownMenu.Portal>
     </DropdownMenu.Root>
+    </>
   );
 }
 
 export function Sidebar({
-  section, base, workspaceName, user, conversations, activeId, activeView, onSearch, onNew, onNavigate, onAction, shortcut,
+  section, base, workspaceName, user, conversations, activeId, activeView, onSearch, onNew, onNavigate, onAction, shortcut, resize,
 }: {
   section: Section;
   base: string;
@@ -66,13 +88,28 @@ export function Sidebar({
   onNavigate?: () => void;
   onAction: (action: ConversationAction) => void;
   shortcut: string;
+  resize?: ReactNode;
 }) {
   return (
-    <aside className="sidebar" aria-label="Workspace sidebar">
+    <aside className="sidebar glass glass-frosted glass-filter" aria-label="Workspace sidebar">
       <div className="sidebar-top">
         <div>
           <Brand />
-          <p className="sidebar-workspace">{workspaceName}</p>
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button className="sidebar-workspace" aria-label={`Workspace: ${workspaceName}`}>
+                <span>{workspaceName}</span><ChevronDown aria-hidden="true" />
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content className="menu-panel glass glass-frosted glass-filter glass-transient" align="start" sideOffset={4}>
+                <DropdownMenu.Label className="menu-label">Current workspace</DropdownMenu.Label>
+                <DropdownMenu.Item className="menu-item" asChild>
+                  <Link href={`${base}/settings?section=general`} onClick={onNavigate}><Settings /> Workspace settings</Link>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
         </div>
         <div className="sidebar-actions">
           <Button className="new-chat" onClick={onNew}><Plus /> New chat</Button>
@@ -117,21 +154,23 @@ export function Sidebar({
         <Link className="nav-row" href={`${base}/settings`} onClick={onNavigate} aria-current={section === "settings" ? "page" : undefined}>
           <Settings /> Settings
         </Link>
-        <div className="profile-row">
+        <Link className="profile-row" href={`${base}/settings?section=general`} onClick={onNavigate} aria-label="Account settings">
           <div className="avatar" aria-hidden="true">{(user.name.trim()[0] || user.email[0] || "C").toUpperCase()}</div>
           <div className="profile-copy">
             <span title={user.name}>{user.name}</span>
             <small title={user.email}>{user.email}</small>
           </div>
-        </div>
+          <ChevronRight aria-hidden="true" className="profile-chevron" />
+        </Link>
       </div>
+      {resize}
     </aside>
   );
 }
 
 export function MobileTabs({ section, base }: { section: Section; base: string }) {
   return (
-    <nav className="mobile-tabs" aria-label="Workspace tabs">
+    <nav className="mobile-tabs glass glass-regular glass-filter" aria-label="Workspace tabs">
       {navigation.map(({ id, title, tab, icon: Icon }) => (
         <Link key={id} href={`${base}/${id}`} title={title} aria-current={id === section ? "page" : undefined}>
           <Icon aria-hidden="true" /> {tab}
@@ -141,13 +180,26 @@ export function MobileTabs({ section, base }: { section: Section; base: string }
   );
 }
 
+const searchGroups = [
+  { id: "commands", label: "Commands", icon: Plus },
+  { id: "conversations", label: "Conversations", icon: MessageCircle },
+  { id: "documents", label: "Documents", icon: BookOpen },
+  { id: "collections", label: "Collections", icon: Folders },
+  { id: "models", label: "Models", icon: Box },
+] as const;
+
+export type SearchTarget = { url: string } | { command: "new" };
+
 export function QuickSearch({
-  conversations, documents, onClose, onSelect,
+  base, conversations, documents, collections, catalog, onClose, onSelect,
 }: {
+  base: string;
   conversations: ConversationItem[];
   documents: DocumentItem[];
+  collections: CollectionItem[];
+  catalog?: IntelligenceSettings;
   onClose: () => void;
-  onSelect: (section: "chat" | "library", id: string) => void;
+  onSelect: (target: SearchTarget) => void;
 }) {
   const [query, setQuery] = useState("");
   const [cursor, setCursor] = useState(0);
@@ -155,11 +207,27 @@ export function QuickSearch({
   const results = useRef<HTMLDivElement>(null);
   const searchInput = useRef<HTMLInputElement>(null);
   const needle = query.trim().toLocaleLowerCase();
+  const match = (label: string) => label.toLocaleLowerCase().includes(needle);
+  const commands = [
+    { id: "new", label: "New chat", target: { command: "new" } },
+    ...navigation.map(({ id, title }) => ({ id, label: title, target: { url: `${base}/${id}` } })),
+    { id: "collections", label: "Open Collections", target: { url: `${base}/library?view=collections` } },
+    { id: "providers", label: "AI Providers", target: { url: `${base}/settings?section=providers` } },
+  ] satisfies { id: string; label: string; target: SearchTarget }[];
   const hits = [
-    ...conversations.filter(({ title }) => title.toLocaleLowerCase().includes(needle)).slice(0, 6)
-      .map(({ id, title }) => ({ id, label: title, section: "chat" as const })),
-    ...documents.filter(({ name }) => name.toLocaleLowerCase().includes(needle)).slice(0, 6)
-      .map(({ id, name }) => ({ id, label: name, section: "library" as const })),
+    ...commands.filter(({ label }) => match(label)).map((hit) => ({ ...hit, group: "commands" as const })),
+    ...conversations.filter(({ title }) => match(title)).slice(0, 6)
+      .map(({ id, title, archivedAt }) => ({ id, label: title, group: "conversations" as const, target: { url: `${base}/chat?${archivedAt ? "view=archive&" : ""}conversation=${id}` } })),
+    ...documents.filter(({ name }) => match(name)).slice(0, 6)
+      .map(({ id, name }) => ({ id, label: name, group: "documents" as const, target: { url: `${base}/library?document=${id}` } })),
+    ...collections.filter(({ name }) => match(name)).slice(0, 6)
+      .map(({ id, name }) => ({ id, label: name, group: "collections" as const, target: { url: `${base}/library?view=collections&collection=${id}` } })),
+    ...(catalog?.models ?? []).filter((model) => unavailableModelReason(model, catalog?.connections ?? []) === null && match(`${model.displayName} ${model.externalModelId}`)).slice(0, 6)
+      .map(({ id, displayName }) => ({ id, label: displayName, group: "models" as const, target: { url: `${base}/settings?section=models&model=${id}` } })),
+    ...(catalog?.installation && match(catalog.installation.displayName) ? [{
+      id: catalog.installation.modelId, label: catalog.installation.displayName, group: "models" as const,
+      target: { url: `${base}/settings?section=intelligence` },
+    }] : []),
   ];
   const active = hits[cursor];
 
@@ -167,7 +235,7 @@ export function QuickSearch({
     if (!hits.length) return;
     if (event.key === "Enter" && active) {
       event.preventDefault();
-      onSelect(active.section, active.id);
+      onSelect(active.target);
     }
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
     event.preventDefault();
@@ -179,23 +247,21 @@ export function QuickSearch({
 
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose(); }} title="Quick Search" className="search-dialog" initialFocus={searchInput}>
-      <label className="search-field">
+      <label className="search-field command-search-input">
         <Search aria-hidden="true" />
         <input
-          ref={searchInput} role="combobox" type="text" aria-label="Search documents and conversations" aria-controls={listId}
+          ref={searchInput} role="combobox" type="text" aria-label="Search workspace" aria-controls={listId}
           aria-expanded="true" aria-autocomplete="list" aria-activedescendant={active ? `${listId}-${cursor}` : undefined}
-          placeholder="Search documents and conversations…" value={query} onKeyDown={onKeyDown}
+          placeholder="Search the workspace…" value={query} onKeyDown={onKeyDown}
           onChange={({ target }) => { setQuery(target.value); setCursor(0); }}
         />
       </label>
       <div className="search-results" role="listbox" aria-label="Search results" id={listId} ref={results}>
-        {(["chat", "library"] as const).map((section) => {
-          const matches = hits.filter((hit) => hit.section === section);
+        {searchGroups.map(({ id, label, icon: Icon }) => {
+          const matches = hits.filter(({ group }) => group === id);
           if (!matches.length) return null;
-          const Icon = section === "chat" ? MessageCircle : BookOpen;
-          const label = section === "chat" ? "Conversations" : "Documents";
           return (
-            <div role="group" aria-label={label} key={section}>
+            <div role="group" aria-label={label} key={id}>
               <h3 aria-hidden="true">{label}</h3>
               {matches.map((hit) => {
                 const index = hits.indexOf(hit);
@@ -203,15 +269,15 @@ export function QuickSearch({
                   <button key={hit.id} role="option" tabIndex={-1} id={`${listId}-${index}`}
                     aria-selected={index === cursor} className="nav-row search-hit"
                     onMouseEnter={() => setCursor(index)} onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => onSelect(hit.section, hit.id)}>
-                    <Icon aria-hidden="true" /> <span className="nav-text">{hit.label}</span>
+                    onClick={() => onSelect(hit.target)}>
+                    {hit.id === "providers" ? <Cable aria-hidden="true" /> : <Icon aria-hidden="true" />} <span className="nav-text">{hit.label}</span>
                   </button>
                 );
               })}
             </div>
           );
         })}
-        {hits.length === 0 && <p className="search-hit-empty" role="status">No matching documents or conversations.</p>}
+        {hits.length === 0 && <p className="search-hit-empty" role="status">No matching results.</p>}
       </div>
       {hits.length > 0 && (
         <div className="search-hint"><span><kbd>↑↓</kbd> Navigate</span><span><kbd>↵</kbd> Open</span></div>

@@ -1,5 +1,28 @@
 # Cognelle verification report
 
+## Multi-provider intelligence and Liquid Glass, November 29, 2026
+
+| Check | Result |
+| --- | --- |
+| Lint, TypeScript, and standalone build | Passed |
+| Unit suite | 47 passed |
+| PostgreSQL and pgvector integration suite | 18 passed |
+| Chromium browser journeys | 10 passed in 58.0 seconds |
+| Desktop engines and narrow model sheet | Chrome 157, Edge 158, and Playwright WebKit 27.2 passed the focused appearance, focus, and mobile model-picker checks |
+| Safari on iPhone 14 Simulator | iOS 18.4 showed the composer above its software keyboard and completed a General answer in a pre-authenticated fixture session |
+| Fresh and existing database migrations | All nine migrations applied on a fresh database. An upgrade from the previous schema preserved the existing legacy vector, chunk ID, profile, and conversation count |
+| Credential rotation | Rewrapped three stored fixture credentials with a new master-key version |
+| BYOK-only startup | A compatible fixture streamed a General answer with installation generation disabled, an empty Library, zero embedding usage, and no Gemini key |
+| Dependency check and Compose configuration | Production audit reported no known vulnerabilities. Compose configuration validation passed |
+
+The browser suite switched between two approved loopback provider adapters within the same conversation. It verified preserved history, the saved provider and model identity, citations with an independent embedding profile, key masking, and explicit failure after the active provider was removed. The same flow verified the model and Send controls at 320 and 375 pixels. The unit and integration suites exercised cross-account key isolation, master-key authentication, pinned endpoint transport, and a failed embedding migration followed by successful cutover.
+
+The Liquid Glass capture run covered both color schemes at all eight specified widths and inspected provider states, populated chat, citations, Library, Lab, settings, and mobile overlays. The local empty-chat navigation sample consisted of 16 measured navigations with a 28 ms median and a 24–96 ms range. These values describe the warmed local fixture, including its browser and load variance.
+
+The live local preview accepted the existing login and reported the installed Gemini model and encrypted credential storage ready. Generation tests used deterministic and loopback fixtures. Firefox’s runner could not launch on this host. Desktop Safari required remote automation permission, so WebKit coverage comes from Playwright. Docker configuration passed, and container startup remains unverified because Docker Desktop’s engine was unavailable.
+
+See [before-and-after captures](../artifacts/screenshots/workspace-v3), [provider configuration](providers.md), and [credential operations](security.md).
+
 ## Context-aware workspace update, November 25, 2026
 
 The standalone app and background worker ran locally against isolated PostgreSQL 18.6 with pgvector 0.8.2. Docker Desktop did not expose its engine socket during this run, so startup with Compose remains unverified for this revision.

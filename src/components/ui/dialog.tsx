@@ -4,9 +4,10 @@ import { X } from "lucide-react";
 import { Dialog as Primitive } from "radix-ui";
 import { useRef, type ReactNode, type RefObject } from "react";
 import { Button } from "./button";
+import { glass, type GlassMaterial } from "@/components/glass/glass";
 
 export function Dialog({
-  open, onOpenChange, title, description, children, className = "", dismissable = true, initialFocus,
+  open, onOpenChange, title, description, children, className = "", dismissable = true, initialFocus, restoreFocus, material = "frosted",
 }: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
@@ -16,6 +17,8 @@ export function Dialog({
   className?: string;
   dismissable?: boolean;
   initialFocus?: RefObject<HTMLElement | null>;
+  restoreFocus?: RefObject<HTMLElement | null>;
+  material?: GlassMaterial;
 }) {
   const trigger = useRef<HTMLElement | null>(null);
   return (
@@ -23,7 +26,7 @@ export function Dialog({
       <Primitive.Portal>
         <Primitive.Overlay className="dialog-overlay" />
         <Primitive.Content
-          className={`dialog-panel ${className}`}
+          className={`dialog-panel ${glass(material, true)} ${className}`}
           {...(description ? {} : { "aria-describedby": undefined })}
           onOpenAutoFocus={(event) => {
             trigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -33,9 +36,10 @@ export function Dialog({
             }
           }}
           onCloseAutoFocus={(event) => {
-            if (trigger.current?.isConnected) {
+            const target = restoreFocus?.current ?? trigger.current;
+            if (target?.isConnected) {
               event.preventDefault();
-              trigger.current.focus();
+              target.focus({ preventScroll: true });
             }
           }}
           onEscapeKeyDown={(event) => { if (!dismissable) event.preventDefault(); }}

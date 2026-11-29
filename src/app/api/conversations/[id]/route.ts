@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { validateGenerationSelection } from "@/server/ai/generation";
 import { deleteConversation, getConversation, updateConversation } from "@/server/conversations";
 import { api, conversationSettings, json, readJson, routeId, workspaceAccess, type IdRoute } from "@/server/http/request";
 
@@ -13,6 +14,7 @@ export const GET = api(async (request, context: IdRoute) => {
 export const PATCH = api(async (request, context: IdRoute) => {
   const { workspace, user } = await workspaceAccess(request);
   const changes = changesInput.parse(await readJson(request));
+  await validateGenerationSelection(user.id, changes.modelId);
   return json({ conversation: await updateConversation(workspace.id, user.id, await routeId(context), changes) });
 });
 

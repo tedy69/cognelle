@@ -6,10 +6,12 @@ import { AppError, routeError } from "../errors";
 export const uuid = z.uuid();
 export const documentScope = z.array(uuid).max(250).optional();
 export const collectionScope = z.array(uuid).max(100).optional();
+export const modelSelection = z.union([uuid, z.literal("installation")]).nullable().optional();
 export const conversationSettings = {
   mode: z.enum(intelligenceModes).optional(),
   documentIds: documentScope.nullable(),
   collectionIds: collectionScope,
+  modelId: modelSelection,
 };
 
 export function api<T extends unknown[]>(handler: (request: Request, ...args: T) => Promise<Response>) {

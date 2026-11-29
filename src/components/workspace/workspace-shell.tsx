@@ -13,7 +13,10 @@ import { SourceInspector } from "@/components/documents/source-inspector";
 import { json, errorText, request } from "./client-api";
 import { ConversationMenu, MobileTabs, navigation, QuickSearch, Sidebar, type ConversationAction, type Section } from "./navigation";
 import { useRemote } from "./use-remote";
+import { SidebarResize, sidebarMaxWidth, sidebarMinWidth } from "./sidebar-resize";
+import { getSettingsSection, type SettingsSection } from "./settings-sections";
 import { useMobileKeyboard } from "./use-mobile-keyboard";
+import type { IntelligenceSettings } from "@/lib/ai-providers";
 import type { Citation, CollectionItem, ConversationItem, DocumentItem, RetrievalChunk, WorkspaceSettings } from "@/lib/contracts";
 
 const LabView = dynamic(() => import("@/components/lab/lab-view"));
@@ -79,6 +82,7 @@ export function WorkspaceShell({
   const conversationId = section === "chat" ? readId(search.get("conversation")) : null;
   const archiveView = section === "chat" && search.get("view") === "archive";
   const collectionsView = section === "library" && search.get("view") === "collections";
+  const settingsSection = getSettingsSection(search.get("section"));
   const documentId = readId(search.get("document"));
   const collectionId = section === "library" ? readId(search.get("collection")) : null;
   const page = Math.max(1, Math.min(1000, Number.parseInt(search.get("page") ?? "1", 10) || 1));
@@ -97,6 +101,10 @@ export function WorkspaceShell({
   const [firstQuestion, setFirstQuestion] = useState<FirstQuestion>();
   const [draftVersion, setDraftVersion] = useState(0);
   const [workspaceName, setWorkspaceName] = useState(workspace.name);
+  const sidebarWidth = useSyncExternalStore(subscribePreferences, () => {
+    const stored = Number(preference("cognelle-sidebar-width"));
+    return stored >= sidebarMinWidth && stored <= sidebarMaxWidth ? stored : 246;
+  }, () => 246);
   const hidden = useSyncExternalStore(subscribePreferences, () => preference("cognelle-sidebar") === "hidden", () => false);
   const inspectorWidth = useSyncExternalStore<"wide" | "standard">(subscribePreferences, () => preference("cognelle-sources-width") === "wide" ? "wide" : "standard", () => "standard");
   const shortcut = useSyncExternalStore(() => () => {}, () => /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘K" : "Ctrl K", () => "Ctrl K");
@@ -105,7 +113,8 @@ export function WorkspaceShell({
   const docs = useRemote<{ documents: DocumentItem[] }>(api("/api/documents"));
   const chats = useRemote<{ conversations: ConversationItem[] }>(api("/api/conversations"));
   const settings = useRemote<WorkspaceSettings>(api("/api/workspace"));
-  const groups = useRemote<{ collections: CollectionItem[] }>(section !== "settings" ? api("/api/collections") : null);
+  const catalog = useRemote<IntelligenceSettings>(api("/api/intelligence"));
+  const groups = useRemote<{ collections: CollectionItem[] }>(api("/api/collections"));
   const documents = docs.data?.documents ?? emptyDocuments;
   const conversations = chats.data?.conversations ?? emptyConversations;
   const collections = groups.data?.collections ?? emptyCollections;
@@ -118,6 +127,7 @@ export function WorkspaceShell({
   const { reload: reloadDocuments } = docs;
   const { reload: reloadConversations } = chats;
   const { reload: reloadSettings } = settings;
+  const { reload: reloadCatalog } = catalog;
   const { reload: reloadCollections } = groups;
 
   useEffect(() => {
@@ -189,10 +199,10 @@ export function WorkspaceShell({
     else router.push(`${base}/chat`);
   }, [base, router, section]);
 
-  const startQuestion = useCallback(async ({ text, mode, documentIds, collectionIds, attachments }: DraftQuestion) => {
+  const startQuestion = useCallback(async ({ text, mode, documentIds, collectionIds, modelId, attachments }: DraftQuestion) => {
     const initialUrl = location.href;
     const { conversation } = await request<{ conversation: ConversationItem }>(
-      api("/api/conversations"), json("POST", { mode, documentIds, collectionIds }),
+      api("/api/conversations"), json("POST", { mode, documentIds, collectionIds, modelId }),
     );
     if (location.href === initialUrl) {
       setFirstQuestion({ text, conversationId: conversation.id, attachments });
@@ -201,6 +211,11 @@ export function WorkspaceShell({
     void reloadConversations();
   }, [api, reloadConversations]);
 
+  const navigateSettings = useCallback((id: SettingsSection, modelId?: string) => {
+    const query = new URLSearchParams({ section: id, ...(modelId ? { model: modelId } : {}) });
+    router.push(`${base}/settings?${query.toString()}`);
+  }, [base, router]);
+  const openProviderSettings = useCallback(() => navigateSettings("providers"), [navigateSettings]);
   const consumeFirst = useCallback(() => setFirstQuestion(undefined), []);
   const conversationChanged = useCallback(() => {
     void reloadConversations();
@@ -252,12 +267,13 @@ export function WorkspaceShell({
 
   return (
     <div ref={shell} className="workspace-shell" data-sidebar={hidden ? "hidden" : "visible"} data-inspector={selection ? "open" : "closed"}
-      style={{ "--inspector-width": inspectorWidth === "wide" ? "420px" : "340px" } as CSSProperties}>
+      style={{ "--sidebar-width": `${sidebarWidth}px`, "--inspector-width": inspectorWidth === "wide" ? "420px" : "340px" } as CSSProperties}>
       <a href="#workspace-main" className="skip-link">Skip to main content</a>
-      <Sidebar {...sidebarProps} />
+      <Sidebar {...sidebarProps} resize={<SidebarResize shell={shell} width={sidebarWidth}
+        onChange={(width) => savePreference("cognelle-sidebar-width", String(width))} />} />
 
       <main id="workspace-main" className="workspace-main" tabIndex={-1}>
-        <header className="toolbar">
+        <header className="toolbar glass glass-clear">
           <Button size="icon" variant="ghost" title="Toggle sidebar (Alt+Shift+B)" aria-label="Toggle sidebar" onClick={toggleSidebar}>
             <PanelLeft />
           </Button>
@@ -277,7 +293,8 @@ export function WorkspaceShell({
               onAction={actOnConversation} onReload={() => void reloadConversations()} />
           ) : (
             <ChatView key={conversationId ? `${conversationId}-${chatRevision}` : `draft-${draftVersion}`}
-              api={api} conversationId={conversationId} documents={documents} collections={collections}
+              api={api} catalog={catalog.data} onProviderSettings={openProviderSettings}
+              conversationId={conversationId} documents={documents} collections={collections}
               maxUploadBytes={settings.data?.limits.maxUploadBytes}
               documentsLoading={docs.loading} documentsError={docs.error} onReloadDocuments={libraryChanged}
               selectedChunkId={selection?.citation?.chunkId}
@@ -293,8 +310,11 @@ export function WorkspaceShell({
               onImport={openUpload} onPreview={showDocument} onReload={libraryChanged} />
           )}
           {section === "lab" && <LabView api={api} documents={documents} collections={collections} onInspect={showResult} onSource={showCitation} />}
-          {section === "settings" && <SettingsView api={api} settings={settings.data} error={settings.error}
-            onReload={() => void reloadSettings()} onSaved={setWorkspaceName} />}
+          {section === "settings" && <SettingsView api={api} base={base} section={settingsSection}
+            highlightModel={readId(search.get("model"))} settings={settings.data} error={settings.error}
+            catalog={catalog.data} catalogLoading={catalog.loading} catalogError={catalog.error}
+            documents={documents} onReload={() => void reloadSettings()} onReloadCatalog={reloadCatalog}
+            onNavigate={navigateSettings} onSaved={setWorkspaceName} />}
           {children}
         </div>
 
@@ -312,18 +332,12 @@ export function WorkspaceShell({
         </Dialog>
       )}
       {searchOpen && (
-        <QuickSearch conversations={conversations} documents={documents} onClose={() => setSearchOpen(false)}
-          onSelect={(target, id) => {
+        <QuickSearch base={base} conversations={conversations} documents={documents} collections={collections} catalog={catalog.data}
+          onClose={() => setSearchOpen(false)} onSelect={(target) => {
             setSearchOpen(false);
             setCitation(undefined);
-            if (target === section) {
-              updateQuery(target === "chat"
-                ? { conversation: id, document: null, page: null, view: null }
-                : { document: id, page: null, collection: null, view: null });
-            } else {
-              const param = target === "chat" ? "conversation" : "document";
-              router.push(`${base}/${target}?${param}=${id}`);
-            }
+            if ("command" in target) startNewChat();
+            else router.push(target.url);
           }} />
       )}
       {upload && (
@@ -406,7 +420,7 @@ function ConversationDialog({
   }
 
   return (
-    <Dialog open title={name} onOpenChange={(open) => { if (!open) onClose(); }}
+    <Dialog open className="mobile-sheet" title={name} onOpenChange={(open) => { if (!open) onClose(); }}
       description={deleting ? `Remove “${action.conversation.title}” and its answers from your history?` : undefined} dismissable={!pending}>
       <form className="dialog-form" onSubmit={submit}>
         {!deleting && <label className="field">Conversation title

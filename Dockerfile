@@ -37,7 +37,7 @@ RUN install -d -m 0750 -o node -g node /data/uploads
 COPY --from=production-deps --chown=node:node /app/node_modules ./node_modules
 COPY --chown=node:node package.json tsconfig.json ./
 COPY --chown=node:node src ./src
-COPY --chown=node:node scripts/migrate.ts scripts/provision.ts ./scripts/
+COPY --chown=node:node scripts/migrate.ts scripts/provision.ts scripts/rotate-provider-credentials.ts ./scripts/
 COPY --chown=node:node drizzle ./drizzle
 USER node
 CMD ["node", "--import", "tsx", "src/worker/index.ts"]

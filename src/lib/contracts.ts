@@ -24,7 +24,20 @@ export const intelligenceModes = ["auto", "general", "knowledge"] as const;
 export type IntelligenceMode = (typeof intelligenceModes)[number];
 export type AnswerKind = "general" | "grounded" | "abstained";
 
-export type ConversationPreferences = { mode: IntelligenceMode; documentIds: string[] | null; collectionIds?: string[] };
+export type ModelIdentity = {
+  provider: string;
+  id: string;
+  name: string;
+  connectionId?: string;
+  modelId?: string;
+};
+
+export type ConversationPreferences = {
+  mode: IntelligenceMode;
+  documentIds: string[] | null;
+  collectionIds?: string[];
+  modelId?: string | null;
+};
 
 export type RetrievalStage = "searching" | "reviewing" | "generating";
 export type TurnSelection = { documentIds: string[] | null; collectionIds: string[]; attachmentNames: string[] };
@@ -59,7 +72,29 @@ export type CognelleMessage = UIMessage<{
   mode?: IntelligenceMode;
   answerKind?: AnswerKind;
   selection?: TurnSelection;
+  model?: ModelIdentity;
 }, { sources: { sources: Citation[] }; retrieval: { stage: RetrievalStage } }>;
+
+export type GenerationUsage = {
+  inputTokens: number | null;
+  outputTokens: number | null;
+  cachedTokens: number | null;
+  reasoningTokens: number | null;
+  totalTokens: number | null;
+};
+
+export type UsageSummary = {
+  today: GenerationUsage & { requests: number; dailyTokenBudget: number | null };
+  recent: {
+    id: string;
+    model: ModelIdentity | null;
+    usage: GenerationUsage | null;
+    latencyMs: number | null;
+    status: "complete" | "stopped" | "failed" | "running";
+    at: string;
+    estimatedCost: null;
+  }[];
+};
 
 export type Strategy = "semantic" | "keyword" | "hybrid";
 export type RetrievalRequest = {

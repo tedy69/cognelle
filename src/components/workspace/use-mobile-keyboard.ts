@@ -12,6 +12,14 @@ export function useMobileKeyboard(shell: RefObject<HTMLElement | null>) {
     let restingHeight = viewport.height;
     let frame = 0;
     const mobile = matchMedia("(max-width: 767px)");
+    const root = document.documentElement;
+
+    function closeKeyboardLayout() {
+      if (element) delete element.dataset.keyboard;
+      delete root.dataset.keyboard;
+      root.style.removeProperty("--keyboard-viewport-height");
+      root.style.removeProperty("--keyboard-viewport-top");
+    }
 
     function update() {
       if (!viewport || !element) return;
@@ -24,12 +32,11 @@ export function useMobileKeyboard(shell: RefObject<HTMLElement | null>) {
       const occluded = Math.max(window.innerHeight, restingHeight) - viewport.height;
       if (mobile.matches && viewport.scale === 1 && editing && occluded > 100) {
         element.dataset.keyboard = "open";
-        element.style.setProperty("--keyboard-viewport-height", `${Math.round(viewport.height)}px`);
-        element.style.setProperty("--keyboard-viewport-top", `${Math.round(viewport.offsetTop)}px`);
+        root.dataset.keyboard = "open";
+        root.style.setProperty("--keyboard-viewport-height", `${Math.round(viewport.height)}px`);
+        root.style.setProperty("--keyboard-viewport-top", `${Math.round(viewport.offsetTop)}px`);
       } else {
-        delete element.dataset.keyboard;
-        element.style.removeProperty("--keyboard-viewport-height");
-        element.style.removeProperty("--keyboard-viewport-top");
+        closeKeyboardLayout();
       }
     }
 
@@ -49,6 +56,7 @@ export function useMobileKeyboard(shell: RefObject<HTMLElement | null>) {
       viewport.removeEventListener("scroll", scheduleUpdate);
       document.removeEventListener("focusin", scheduleUpdate);
       document.removeEventListener("focusout", scheduleUpdate);
+      closeKeyboardLayout();
     };
   }, [shell]);
 }

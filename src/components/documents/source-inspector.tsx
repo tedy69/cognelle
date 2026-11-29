@@ -66,7 +66,7 @@ export function SourceInspector({
   }
 
   return (
-    <aside className="source-inspector" aria-label="Sources">
+    <aside className="source-inspector glass glass-frosted" aria-label="Sources">
       <header className="inspector-heading">
         <h2>Sources</h2>
         <div>
@@ -176,12 +176,15 @@ function InspectorContent({
           <section className="source-excerpt" aria-label="Supporting excerpt">
             <p className="metadata">Source {citation.number}{citation.page ? ` · Page ${citation.page}` : ""}</p>
             <blockquote>{citation.excerpt}</blockquote>
-            <dl className="source-metrics">
-              <div><dt>Estimated tokens</dt><dd>{citation.tokenEstimate}</dd></div>
-              {citation.semanticSimilarity != null && <div><dt>Cosine similarity</dt><dd>{citation.semanticSimilarity.toFixed(3)}</dd></div>}
-              {citation.keywordRank != null && <div><dt>Keyword rank</dt><dd>{citation.keywordRank.toFixed(4)}</dd></div>}
-              {citation.rrfScore != null && <div><dt>RRF score</dt><dd>{citation.rrfScore.toFixed(4)}</dd></div>}
-            </dl>
+            <details className="source-retrieval-details">
+              <summary>Retrieval details</summary>
+              <dl className="source-metrics">
+                <div><dt>Estimated tokens</dt><dd>{citation.tokenEstimate}</dd></div>
+                {citation.semanticSimilarity != null && <div><dt>Cosine similarity</dt><dd>{citation.semanticSimilarity.toFixed(3)}</dd></div>}
+                {citation.keywordRank != null && <div><dt>Keyword rank</dt><dd>{citation.keywordRank.toFixed(4)}</dd></div>}
+                {citation.rrfScore != null && <div><dt>RRF score</dt><dd>{citation.rrfScore.toFixed(4)}</dd></div>}
+              </dl>
+            </details>
           </section>
         )}
         {previewError ? (

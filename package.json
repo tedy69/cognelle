@@ -2,7 +2,7 @@
   "name": "cognelle",
   "version": "0.1.0",
   "private": true,
-  "description": "A self-hosted RAG knowledge workspace built with Next.js, AI SDK, PostgreSQL, pgvector, and Gemini, featuring hybrid retrieval, grounded citations, and a macOS-inspired interface.",
+  "description": "A self-hosted AI knowledge workspace with direct provider connections, hybrid retrieval, grounded citations, and a macOS-inspired interface.",
   "packageManager": "pnpm@12.3.4",
   "engines": {
     "node": ">=22.12.0"
@@ -15,6 +15,7 @@
     "typecheck": "next typegen && tsc --noEmit",
     "db:migrate": "tsx --env-file-if-exists=.env scripts/migrate.ts",
     "user:create": "tsx --env-file-if-exists=.env scripts/provision.ts",
+    "credentials:rotate": "tsx --env-file-if-exists=.env scripts/rotate-provider-credentials.ts",
     "worker": "tsx --env-file-if-exists=.env src/worker/index.ts",
     "test": "vitest run",
     "test:integration": "vitest run --config vitest.integration.config.ts",
@@ -23,9 +24,17 @@
     "test:live": "tsx --env-file-if-exists=.env tests/evaluation/live.ts"
   },
   "dependencies": {
+    "@ai-sdk/anthropic": "4.0.108",
+    "@ai-sdk/deepseek": "3.0.89",
     "@ai-sdk/google": "4.0.125",
+    "@ai-sdk/groq": "4.0.86",
+    "@ai-sdk/mistral": "4.0.89",
+    "@ai-sdk/openai": "4.0.123",
+    "@ai-sdk/openai-compatible": "3.0.94",
     "@ai-sdk/react": "4.0.186",
+    "@ai-sdk/xai": "5.0.50",
     "@langchain/textsplitters": "1.0.2",
+    "@openrouter/ai-sdk-provider": "3.1.0",
     "@streamdown/code": "2.0.1",
     "@streamdown/math": "1.0.4",
     "ai": "7.0.181",
@@ -34,6 +43,7 @@
     "clsx": "2.1.1",
     "csv-parse": "7.0.3",
     "drizzle-orm": "0.45.4",
+    "ipaddr.js": "2.5.0",
     "katex": "0.18.2",
     "lucide-react": "1.78.0",
     "next": "16.4.6",
@@ -49,6 +59,7 @@
     "streamdown": "2.8.0",
     "tailwind-merge": "3.7.1",
     "tsx": "4.23.15",
+    "undici": "7.30.2",
     "unpdf": "2.2.1",
     "yauzl": "3.4.0",
     "zod": "4.6.7"

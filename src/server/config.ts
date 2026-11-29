@@ -13,6 +13,11 @@ const schema = z.object({
   RAG_CHAT_MODEL: z.string().min(1).default("gemini-3.1-flash-lite"),
   RAG_EMBEDDING_MODEL: z.string().min(1).default("gemini-embedding-001"),
   RAG_EMBEDDING_DIMENSIONS: integer(768, 768, 768),
+  DEFAULT_EMBEDDING_PROVIDER: z.string().min(1).optional(),
+  DEFAULT_EMBEDDING_MODEL: z.string().min(1).optional(),
+  DEFAULT_EMBEDDING_API_KEY: z.string().min(1).optional(),
+  DEFAULT_EMBEDDING_BASE_URL: z.url().optional(),
+  DEFAULT_EMBEDDING_DIMENSIONS: integer(768, 1, 2000),
   UPLOAD_ROOT: z.string().min(1).default("./data/uploads"),
   MAX_UPLOAD_BYTES: integer(4 * 1024 * 1024, 1024, 32 * 1024 * 1024),
   MAX_PDF_PAGES: integer(50, 1, 200),
@@ -21,6 +26,7 @@ const schema = z.object({
   DAILY_EMBEDDING_LIMIT: integer(1000, 1, 100000),
   CHAT_HISTORY_TOKENS: integer(3200, 256, 12000),
   CHAT_OUTPUT_TOKENS: integer(1400, 256, 6000),
+  AI_PROVIDER_CONCURRENCY_LIMIT: integer(2, 1, 24),
   RAG_VECTOR_SEARCH: z.enum(["exact", "hnsw"]).default("exact"),
   RAG_CHUNK_TOKENS: integer(512, 128, 2048),
   RAG_CHUNK_OVERLAP_TOKENS: integer(64, 0, 256),
@@ -41,6 +47,10 @@ export function getConfig(): Config {
     GOOGLE_GENERATIVE_AI_API_KEY: process.env.GOOGLE_GENERATIVE_AI_API_KEY || undefined,
     PUBLIC_APP_URL: process.env.PUBLIC_APP_URL || undefined,
     RAG_PROVIDER: process.env.RAG_PROVIDER || undefined,
+    DEFAULT_EMBEDDING_PROVIDER: process.env.DEFAULT_EMBEDDING_PROVIDER || undefined,
+    DEFAULT_EMBEDDING_MODEL: process.env.DEFAULT_EMBEDDING_MODEL || undefined,
+    DEFAULT_EMBEDDING_API_KEY: process.env.DEFAULT_EMBEDDING_API_KEY || undefined,
+    DEFAULT_EMBEDDING_BASE_URL: process.env.DEFAULT_EMBEDDING_BASE_URL || undefined,
   });
   if (!parsed.success) {
     const fields = parsed.error.issues.map((issue) => issue.path.join(".")).join(", ");

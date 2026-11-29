@@ -6,14 +6,15 @@ Cognelle runs Next.js for the workspace and AI SDK streams, a separate pg-boss w
 
 ```mermaid
 flowchart TD
-  A[Question and saved mode] --> B[Check owner and reserve usage]
+  A[Question and saved mode] --> B[Resolve owned model and reserve usage]
   B --> M[Load recent turns and local summary]
   M --> C{Mode}
-  C -->|General| G[Generate directly with Gemini]
+  C -->|General| G[Generate with selection]
   C -->|Auto| A1{Library intent and indexed scope}
   A1 -->|Ordinary question or empty Library| G
   A1 -->|Explicit Library request without eligible sources| N[Insufficient evidence]
-  A1 -->|Eligible sources and a retrieval signal| T[Offer one searchKnowledge call]
+  A1 -->|Tool-capable model| T[Offer one searchKnowledge call]
+  A1 -->|Eligible sources and model without tools| K
   C -->|Knowledge| K[Search authorized ready documents]
   T -->|Direct answer| G1[Stream General answer]
   T -->|Tool called| K
@@ -25,7 +26,7 @@ flowchart TD
   E -->|Other Auto turns| G
 ```
 
-General uses the question, bounded conversation context and any temporary attachments supplied with that turn. It bypasses the Library index and the embedding API. Auto checks signals such as document wording, explicit scope and lexical overlap before enabling the AI SDK tool. The tool can narrow the eligible scope and runs at most once. The tool-enabled path allows two model steps. When a direct fallback is appropriate, that fallback can take a separate model request. The local checks are heuristic, so they can miss paraphrases or infer relevance from overlapping terms.
+General uses the question, bounded conversation context and any temporary attachments supplied with that turn. It bypasses the Library index and the embedding API. Auto checks document wording, explicit scope and lexical overlap before offering the AI SDK tool. The tool can narrow the eligible scope and runs at most once across two model steps. Models with unsupported or unknown tooling use deterministic retrieval and context injection. An implicit Auto turn can answer directly with its selected model when retrieval finds insufficient evidence. Routing checks are heuristic and can miss paraphrases or infer relevance from overlapping terms.
 
 Knowledge searches existing indexed passages. Questions Auto recognizes as explicitly about the Library also require evidence. Those turns abstain when no eligible passages or approved grounded paragraphs are available. The server validates numbered references before emitting each grounded paragraph. Whether the prose accurately interprets a cited passage still requires review.
 
@@ -51,7 +52,9 @@ The upload transaction includes the document, ingestion run, and pg-boss job. Th
 
 Eligible chunks belong to authorized, ready documents and their active version. Document scope can include all ready documents, an explicit set, or a union of individual sources and collection members. An explicit empty scope stays empty. At lookup time, missing and inactive documents are excluded.
 
-Semantic retrieval uses cosine distance on compatible vectors. The default exact strategy computes distance over eligible rows. Optional HNSW uses iterative scans and falls back to exact retrieval when the approximate query returns fewer than the requested candidates. Keyword retrieval uses PostgreSQL full-text search with the `simple` dictionary. Hybrid merges branch ranks with reciprocal rank fusion, then removes repeated passages and applies the context budget. Cognelle Lab compares strategies, shows actual timings, and can generate a separate answer from selected chunks.
+Semantic retrieval uses cosine distance on vectors compatible with the active workspace profile. Managed profiles use exact search. Legacy 768-dimensional profiles can also use HNSW and fall back to exact retrieval if the approximate query returns too few candidates. Keyword retrieval uses PostgreSQL full-text search with the `simple` dictionary. Hybrid merges branch ranks with reciprocal rank fusion, then removes repeated passages and applies the context budget. Cognelle Lab compares strategies, shows measured timings, and can generate an answer from selected chunks.
+
+A re-index job writes vectors for a new profile alongside earlier vectors. It fills missing active chunks in batches. Before cutover, the worker locks the workspace and checks that the new profile covers all current passages. Failed migrations preserve the current profile and can be retried. The generation model does not participate in profile identity.
 
 ```mermaid
 flowchart LR
@@ -68,7 +71,7 @@ Document text and temporary attachments are untrusted input. Server-issued citat
 
 ## Conversation memory
 
-Each generation reserves quota and records a user turn and an assistant placeholder transactionally. Assistant records retain the requested mode, document and collection selections, attachment names, answer kind, and completion state. Tokens stream through AI SDK events. Completed, stopped, and failed states remain distinct in history.
+Each generation reserves quota and records a user turn and an assistant placeholder transactionally. Assistant records retain mode, scope, attachment names, answer kind, completion state, and the actual resolved generation model when invoked. Tokens stream through AI SDK events. Completed, stopped, and failed states remain distinct in history.
 
 Prompt context draws from recent completed turns and a rolling extractive summary of older turns. The summary is assembled locally within the configured estimated token budget and saved in PostgreSQL. It can lose older detail and consumes no separate model call. Message history remains stored until the conversation is deleted. Archiving moves the conversation out of recents and preserves its history. Restoring allows continued chat.
 
@@ -83,10 +86,11 @@ flowchart LR
   D -->|pg-boss jobs| W[Ingestion worker]
   W --> F
   W --> D
-  W -->|Document embeddings| G[Gemini]
-  A -->|Generation and selected query embeddings| G
+  W -->|Document embeddings| E[Workspace embedding provider]
+  A -->|Query embeddings| E
+  A -->|Answer generation| G[Selected generation provider]
 ```
 
-The app and worker share storage for Library originals. The proxy is the public entry point. Gemini receives extracted text for indexing, questions and selected conversation context for chat, and queries and passages for source-aware calls. Temporary attachments can contribute the first 4,000 extracted characters per file in Auto and General. Retrieval telemetry stores counts, configuration, and timings without recording raw queries.
+The app and worker share storage for Library originals and the operator’s encrypted-credential key ring. The proxy is the public entry point. Embedding providers receive extracted indexing passages and retrieval queries. The selected generation provider receives questions, bounded text history and relevant passages. Temporary attachments can contribute the first 4,000 extracted characters per file in Auto and General. Retrieval telemetry stores counts, configuration, and timings without storing raw queries.
 
 See [database structure](database.md), [deployment and data handling](runbook.md), and [the retrieval evaluation](evaluation.md).

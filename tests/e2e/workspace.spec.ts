@@ -46,8 +46,8 @@ test("uses Auto, General and Knowledge with persistent modes and source scopes",
   if (screenshotMode) {
     await page.setViewportSize({ width: 320, height: 720 });
     await modePicker(page).click();
-    const menu = page.getByRole("menu");
-    await expect(menu.getByRole("menuitemradio")).toHaveCount(3);
+    const sheet = page.getByRole("dialog", { name: "Intelligence mode" });
+    await expect(sheet.getByRole("radio")).toHaveCount(3);
     await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
     await screenshot(page, "ask-mode-menu-320");
     await page.keyboard.press("Escape");
@@ -249,7 +249,7 @@ test("compares retrieval branches and supports keyboard search, dark mode and mo
     await page.keyboard.press(process.platform === "darwin" ? "Meta+k" : "Control+k");
     const search = page.getByRole("dialog");
     await expect(search).toBeVisible();
-    await search.getByRole("combobox", { name: "Search documents and conversations" }).fill("harbor");
+    await search.getByRole("combobox", { name: /search/i }).fill("harbor");
     await expect(search.getByText(doc.name, { exact: true })).toBeVisible();
     await screenshot(page, "quick-search-desktop");
     await page.keyboard.press("Escape");
@@ -278,6 +278,7 @@ test("compares retrieval branches and supports keyboard search, dark mode and mo
     }
 
     await page.getByRole("link", { name: "Settings", exact: true }).first().click();
+    await page.getByRole("navigation", { name: "Settings sections" }).getByRole("link", { name: "Appearance" }).click();
     const appearance = page.getByRole("radiogroup", { name: "Appearance" });
     await appearance.getByRole("radio", { name: "Dark", exact: true }).click();
     await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");

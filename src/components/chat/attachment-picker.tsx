@@ -26,7 +26,7 @@ export function AttachmentPicker({ disabled, mode, onAttach, onImport }: {
         </Button>
       </DropdownMenu.Trigger>
       <DropdownMenu.Portal>
-        <DropdownMenu.Content side="top" sideOffset={8} align="start" className="menu-panel attachment-menu">
+        <DropdownMenu.Content side="top" sideOffset={8} align="start" className="menu-panel attachment-menu glass glass-frosted glass-filter glass-transient">
           <DropdownMenu.Item className="menu-item" disabled={mode === "knowledge"} onSelect={onAttach}>
             <Paperclip aria-hidden="true" /> Attach to conversation
           </DropdownMenu.Item>

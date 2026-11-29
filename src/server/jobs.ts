@@ -4,6 +4,7 @@ import { getConfig } from "./config";
 import { logger } from "./logger";
 
 export const ingestionQueue = "cognelle-ingestion";
+export const embeddingMigrationQueue = "cognelle-embedding-migration";
 type JobGlobal = typeof globalThis & { cognelleQueue?: Promise<PgBoss> };
 const global = globalThis as JobGlobal;
 
@@ -26,6 +27,11 @@ export function initializeQueue(): Promise<PgBoss> {
         expireInSeconds: 240,
         heartbeatSeconds: 30,
       });
+      await boss.createQueue(embeddingMigrationQueue, {
+        retryLimit: 0,
+        expireInSeconds: 120,
+        heartbeatSeconds: 30,
+      });
       return boss;
     } catch (error) {
       await boss.stop().catch(() => {});
@@ -45,6 +51,15 @@ export async function enqueueIngestion(client: PoolClient, runId: string) {
     db: { executeSql: (sql, values) => client.query(sql, values) },
   });
   if (!id) throw new Error("The ingestion job could not be queued.");
+}
+
+export async function enqueueEmbeddingMigration(client: PoolClient, migrationId: string, jobId: string) {
+  const boss = await initializeQueue();
+  const id = await boss.send(embeddingMigrationQueue, { migrationId }, {
+    id: jobId,
+    db: { executeSql: (sql, values) => client.query(sql, values) },
+  });
+  if (!id) throw new Error("The embedding migration could not be queued.");
 }
 
 export async function stopQueue() {

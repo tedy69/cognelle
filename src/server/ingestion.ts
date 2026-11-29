@@ -1,5 +1,7 @@
 import type { SourceType } from "../lib/source-types";
-import { assertEmbeddingProfile, embedDocuments } from "./ai";
+import { embedProfileDocuments } from "./ai/embeddings/driver";
+import { storeProfileVectors } from "./ai/embeddings/migrations";
+import { activeEmbeddingProfile, lockEmbeddingWorkspace, verifyActiveEmbeddingProfile, type EmbeddingProfile } from "./ai/embeddings/profiles";
 import { splitPages, type ExtractedPage, type PreparedChunk } from "./chunking";
 import { getConfig } from "./config";
 import { getPool, transaction } from "./db";
@@ -49,9 +51,11 @@ async function markStage(
 }
 
 async function publish(
-  run: ActiveRun, sections: ExtractedPage[], profile: string, chunks: (PreparedChunk & { embedding: number[] })[],
+  run: ActiveRun, sections: ExtractedPage[], profile: EmbeddingProfile, chunks: (PreparedChunk & { embedding: number[] })[],
 ) {
   return transaction(async (client) => {
+    await lockEmbeddingWorkspace(client, run.workspaceId);
+    await verifyActiveEmbeddingProfile(client, profile);
     const locked = await client.query("SELECT id FROM documents WHERE workspace_id=$1 AND id=$2 FOR UPDATE", [run.workspaceId, run.documentId]);
     if (!locked.rowCount) return false;
     const { rowCount } = await client.query(
@@ -61,15 +65,26 @@ async function publish(
     // Insert the whole version and switch the pointer in the same transaction.
     for (let offset = 0; offset < chunks.length; offset += 16) {
       const batch = chunks.slice(offset, offset + 16);
-      await client.query(`
+      const { rows: written } = await client.query<{ id: string; ordinal: number }>(`
         INSERT INTO document_chunks(workspace_id,document_id,version,profile,
           ordinal,page,start_offset,end_offset,text,token_estimate,embedding)
         SELECT $1,$2,$3,$4,c.ordinal,c.page,c."startOffset",c."endOffset",c.text,c."tokenEstimate",c.embedding::vector
         FROM jsonb_to_recordset($5::jsonb) AS c(
           ordinal int,page int,"startOffset" int,"endOffset" int,text text,"tokenEstimate" int,embedding text
         )
-      `, [run.workspaceId, run.documentId, run.version, profile,
-        JSON.stringify(batch.map(({ embedding, ...chunk }) => ({ ...chunk, embedding: JSON.stringify(embedding) })))]);
+        RETURNING id,ordinal
+      `, [run.workspaceId, run.documentId, run.version, profile.modelVersion,
+        JSON.stringify(batch.map(({ embedding, ...chunk }) => ({
+          ...chunk, embedding: profile.id ? null : JSON.stringify(embedding),
+        })))]);
+      if (profile.id) {
+        const vectors = new Map(batch.map(({ ordinal, embedding }) => [ordinal, embedding]));
+        await storeProfileVectors(client, profile, written.map(({ id, ordinal }) => {
+          const embedding = vectors.get(ordinal);
+          if (!embedding) throw new Error("The saved chunk has no corresponding embedding.");
+          return { id, embedding };
+        }));
+      }
     }
     const extractedText = run.sourceType === "docx" || run.sourceType === "csv" ? sections[0].text : null;
     await client.query(`
@@ -112,13 +127,13 @@ export async function processRun(runId: string, jobSignal?: AbortSignal, retryOn
       if (!await markStage(run, "splitting")) return;
       const config = getConfig();
       const chunks = await splitPages(pages, config.RAG_CHUNK_TOKENS, config.RAG_CHUNK_OVERLAP_TOKENS);
-      const profile = await assertEmbeddingProfile();
+      const profile = await activeEmbeddingProfile(run.workspaceId);
       if (!await markStage(run, "embedding", 0)) return;
       const embedded: (PreparedChunk & { embedding: number[] })[] = [];
       for (let offset = 0; offset < chunks.length; offset += 16) {
         signal.throwIfAborted();
         const batch = chunks.slice(offset, offset + 16);
-        const embeddings = await embedDocuments(run.workspaceId, batch.map(({ text }) => text), signal);
+        const embeddings = await embedProfileDocuments(profile, batch.map(({ text }) => text), signal);
         batch.forEach((chunk, index) => embedded.push({ ...chunk, embedding: embeddings[index] }));
         if (!await markStage(run, "embedding", Math.floor(embedded.length / chunks.length * 100))) return;
       }
@@ -128,7 +143,7 @@ export async function processRun(runId: string, jobSignal?: AbortSignal, retryOn
     } catch (error) {
       if (jobSignal?.aborted) throw jobSignal.reason;
       const safe = safeIngestionError(error);
-      if (retryOnTransient && ["PROVIDER_RATE_LIMIT", "EMBEDDING_UNAVAILABLE", "INDEX_TIMEOUT", "INGESTION_FAILED"].includes(safe.code)) {
+      if (retryOnTransient && ["PROVIDER_RATE_LIMIT", "PROVIDER_UNAVAILABLE", "PROVIDER_TIMEOUT", "EMBEDDING_PROFILE_CHANGED", "INDEX_TIMEOUT", "INGESTION_FAILED"].includes(safe.code)) {
         await markStage(run, "queued");
         throw new Error("A transient indexing error will be retried by the queue.");
       }

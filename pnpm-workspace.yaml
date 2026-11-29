@@ -8,6 +8,9 @@ minimumReleaseAgeExclude:
   - '@ai-sdk/mcp@2.0.104'
   - '@ai-sdk/react@4.0.186'
   - ai@7.0.181
+  - '@ai-sdk/anthropic@4.0.108'
+  - '@ai-sdk/openai@4.0.123'
+  - '@ai-sdk/xai@5.0.50'
 
 overrides:
   '@esbuild-kit/core-utils>esbuild': 0.25.12

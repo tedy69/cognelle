@@ -10,14 +10,19 @@
 - The migration service runs to completion before the web and worker services start. Stop app and worker before a schema upgrade that changes their contracts. Retain prior image tags and take a consistent backup. Roll back by bringing up the previous images against a compatible database or restoring the backup into an isolated Compose project.
 - Migrations `0004_sources` and `0005_chat_intelligence` extend existing records. The latter builds an HNSW index during the upgrade. For a large index, plan disk headroom and a maintenance window. [Database upgrade notes](database.md)
 - Check `/api/health` for process liveness and `/api/ready` for application database readiness. Provider status in Settings reflects key configuration. Send a small synthetic smoke question to check actual provider availability and account limits.
+- Upgrades through `0008_generation_metadata` can use the existing database and private-upload volume. Back up both before applying the upgrade. Retain the current embedding configuration until any desired replacement profile completes.
+
+## Provider credentials
+
+Set a stable `AI_CREDENTIAL_ENCRYPTION_KEY` and its version for the web process and worker. Use independent generation and embedding defaults only if the installation should provide them to signed-in users. For BYOK-only chat, leave the installation values empty on a fresh deployment or set `DEFAULT_AI_PROVIDER=disabled` to override an existing legacy Gemini configuration. [Provider configuration](providers.md) · [Key storage and rotation](security.md)
 
 ## Models and data handling
 
-The default generation model is `gemini-3.1-flash-lite`. The default embedding model is `gemini-embedding-001` with 768 dimensions, normalized for cosine retrieval. Confirm model availability, billing status and quotas in the deployment's Gemini project. Google currently lists these models with free-tier standard pricing. That tier can use submitted content to improve its products. [Google Gemini pricing](https://aistudio.google.com/docs/pricing) · [Gemini embeddings](https://aistudio.google.com/docs/embeddings)
+Existing Gemini deployments can continue to use `gemini-3.1-flash-lite` and the 768-dimensional `gemini-embedding-001` profile. Provider model availability, billing, quotas, and data handling depend on the selected provider and account. [Provider configuration](providers.md) · [Google Gemini pricing](https://aistudio.google.com/docs/pricing)
 
-Keep the configured Gemini project on the account tier you intend to use. Cognelle budgets daily usage in PostgreSQL and has no secondary paid model. Account-specific free-tier eligibility and remaining provider allowance are determined by Google. An HTTP 402 from Gemini needs a billing check in [Google AI Studio](https://aistudio.google.com/projects). Cognelle surfaces the billing error and stops automatically retrying the indexing job. The deterministic adapter requires a local opt-in and uses a separate embedding profile. Changing embedding models on populated storage is rejected. Export originals and import them into a fresh installation to migrate profiles.
+Cognelle tracks local usage in PostgreSQL and reports provider rate or billing errors with an actionable message. The deterministic adapter requires a local opt-in and a separate test index. Models chosen for answer generation can change independently. Use **Settings → Knowledge & Embeddings** to migrate a populated index and keep its current provider available until cutover.
 
-General chat sends the current question and bounded conversation context to Gemini. It bypasses the document index and the embedding API. Past turns and their summary can contain quotations from documents discussed earlier. Knowledge and source-aware Auto turns can send a retrieval query for embedding and selected passages for generation. Auto uses local signals to decide whether to offer a single search call to Gemini. Indexing an uploaded document sends its extracted passages for embedding independently of the conversation mode.
+General chat sends the current question and bounded conversation context to the selected generation provider. It bypasses the document index and the embedding API. Past turns and their summary can contain quotations from documents discussed earlier. Knowledge and source-aware Auto turns can send a retrieval query for embedding and selected passages for generation. With a tool-capable model, Auto can offer one search call. Indexing sends extracted passages to the workspace’s embedding provider independently of the conversation mode.
 
 Auto and General can send up to 4,000 extracted characters per temporary attachment. The attachment record expires after 24 hours and the worker removes it during housekeeping. Its original is discarded after parsing. To keep a file in the searchable Library, import it separately. A saved answer can retain quotations from a temporary file.
 
@@ -29,6 +34,7 @@ Deleting a document removes the original and index. Its earlier citations become
 |---|---:|---|
 | `CHAT_HISTORY_TOKENS` | 3200 | Estimated budget for recent completed turns and the local rolling summary |
 | `CHAT_OUTPUT_TOKENS` | 1400 | Maximum output tokens per model step |
+| `AI_PROVIDER_CONCURRENCY_LIMIT` | 2 | Concurrent generations per provider family within the existing global limit |
 | `RAG_VECTOR_SEARCH` | `exact` | Exact cosine retrieval or optional HNSW with exact fallback when short of candidates |
 | `RAG_CHUNK_TOKENS` | 512 | Target estimated tokens per new passage |
 | `RAG_CHUNK_OVERLAP_TOKENS` | 64 | Target overlap between new passages |
@@ -45,7 +51,7 @@ Chunk settings apply to subsequent indexing runs. Compare HNSW and exact ranking
 
 ## Backups and recovery
 
-Use `scripts/backup.sh [destination]` with the intended Compose environment selected. Set `COGNELLE_ENV_FILE` to use another environment file. The script stops the running web and worker, captures a PostgreSQL custom dump and a private-upload archive, records SHA-256 checksums, and resumes previously running services. Schedule the script during a low-traffic window. Encrypt backups at rest and send them to an offsite location you control. A starting retention policy is seven daily and four weekly archives. Configure retention outside the project.
+Use `scripts/backup.sh [destination]` with the intended Compose environment selected. Set `COGNELLE_ENV_FILE` to use another environment file. The script stops the running web and worker, captures a PostgreSQL custom dump and a private-upload archive, records SHA-256 checksums, and resumes previously running services. Keep the credential key ring and Better Auth secret in separate protected backups. Test recovery with the matching versions. Schedule backups during a low-traffic window and encrypt them at rest.
 
 To verify a restore, use an empty Compose project, unique image tags derived from its project name, fresh volumes, and a separate host port. Build the operations image with `docker compose --env-file <restore-env> build worker`, then run `COGNELLE_ENV_FILE=<restore-env> scripts/restore.sh <backup>`. Start web and worker, sign in with a restored test account, open an original file, and repeat a retrieval query. Restore only archives created by a trusted deployment. Keep the original environment and active embedding profile available during recovery.
 

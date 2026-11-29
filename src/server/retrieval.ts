@@ -1,6 +1,7 @@
 import type { Pool, PoolClient } from "pg";
 import type { SourceType } from "@/lib/contracts";
-import { embedQuery, embeddingProfile } from "./ai";
+import { embedProfileQuery } from "./ai/embeddings/driver";
+import { activeEmbeddingProfile } from "./ai/embeddings/profiles";
 import { getConfig } from "./config";
 import { getPool, transaction } from "./db";
 import { AppError, missing } from "./errors";
@@ -112,11 +113,16 @@ const projection = `
   c.id, c.document_id AS "documentId", d.name, d.mime, c.page, c.ordinal,
   c.start_offset AS "startOffset", c.end_offset AS "endOffset", c.text, c.token_estimate AS "tokenEstimate"
 `;
-const eligible = `
-  FROM document_chunks c
+const eligibleChunks = `
   JOIN documents d ON d.id=c.document_id AND d.workspace_id=c.workspace_id
   WHERE c.workspace_id=$1 AND ($2::uuid[] IS NULL OR c.document_id=ANY($2::uuid[]))
     AND d.status='ready' AND d.active_version=c.version
+`;
+const eligible = `FROM document_chunks c ${eligibleChunks}`;
+const eligibleForProfile = `
+  FROM document_chunks c JOIN document_chunk_embeddings v
+    ON v.workspace_id=c.workspace_id AND v.chunk_id=c.id AND v.profile_id=$4
+  ${eligibleChunks}
 `;
 
 export async function hasIndexedKnowledge(workspaceId: string, ids: string[] | null) {
@@ -177,16 +183,29 @@ export async function retrieve(options: RetrievalOptions): Promise<RetrievalResu
   const semanticBranch = async (): Promise<RetrievalChunk[]> => {
     if (!hasSources || strategy === "keyword") return [];
     let started = performance.now();
-    const embedding = await embedQuery(workspaceId, query, signal);
+    const profile = await activeEmbeddingProfile(workspaceId);
+    const embedding = await embedProfileQuery(profile, query, signal);
     embeddingMs = performance.now() - started;
     signal?.throwIfAborted();
     started = performance.now();
-    const values = [workspaceId, scope, JSON.stringify(embedding), embeddingProfile(), minSimilarity ?? null, candidateCount];
+    const values = [workspaceId, scope, JSON.stringify(embedding), profile.id ?? profile.modelVersion, minSimilarity ?? null, candidateCount];
+    if (profile.id) {
+      const { rows } = await pool.query<RetrievalChunk>(`
+        WITH matches AS MATERIALIZED (
+          SELECT ${projection}, 1 - (v.embedding <=> $3::vector) AS "semanticSimilarity"
+          ${eligibleForProfile}
+        )
+        SELECT * FROM matches WHERE $5::double precision IS NULL OR "semanticSimilarity" >= $5
+        ORDER BY "semanticSimilarity" DESC,id LIMIT $6
+      `, values);
+      semanticMs = performance.now() - started;
+      return rows.map((chunk, index) => ({ ...chunk, semanticPosition: index + 1 }));
+    }
     const approximate = vectorSearch === "hnsw" ? await transaction(async (client) => {
       await client.query("SET LOCAL hnsw.iterative_scan = 'strict_order'");
       return client.query<RetrievalChunk>(`
         SELECT ${projection}, 1 - (c.embedding <=> $3::vector) AS "semanticSimilarity"
-        ${eligible} AND c.profile=$4
+        ${eligible} AND c.embedding IS NOT NULL AND c.profile=$4
           AND ($5::double precision IS NULL OR 1 - (c.embedding <=> $3::vector) >= $5)
         ORDER BY c.embedding <=> $3::vector LIMIT $6
       `, values);
@@ -195,7 +214,7 @@ export async function retrieve(options: RetrievalOptions): Promise<RetrievalResu
     const { rows } = approximate && approximate.rows.length >= candidateCount ? approximate : await pool.query<RetrievalChunk>(`
       WITH matches AS MATERIALIZED (
         SELECT ${projection}, 1 - (c.embedding <=> $3::vector) AS "semanticSimilarity"
-        ${eligible} AND c.profile=$4
+        ${eligible} AND c.embedding IS NOT NULL AND c.profile=$4
       )
       SELECT * FROM matches WHERE $5::double precision IS NULL OR "semanticSimilarity" >= $5
       ORDER BY "semanticSimilarity" DESC, id LIMIT $6

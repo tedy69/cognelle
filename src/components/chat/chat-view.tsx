@@ -6,13 +6,16 @@ import { DefaultChatTransport } from "ai";
 import {
   ArrowDown, ArrowDownRight, ArrowUp, ArchiveRestore, Check, CircleAlert, Copy, FileText, Folder, Paperclip, RotateCcw, Square, Waypoints, X,
 } from "lucide-react";
+import { unavailableModelReason } from "@/components/providers/provider-labels";
 import { MessageResponse } from "@/components/ai-elements/message";
 import { Button } from "@/components/ui/button";
 import { ScopePicker, scopedReadyCount } from "@/components/workspace/scope-picker";
 import { errorText, json, request, RequestError } from "@/components/workspace/client-api";
 import { useRemote } from "@/components/workspace/use-remote";
 import { IntelligenceModePicker } from "./intelligence-mode-picker";
+import { ModelPicker, selectedChatModel } from "./model-picker";
 import { attachmentLimit, AttachmentPicker, TemporaryAttachmentDialog } from "./attachment-picker";
+import type { IntelligenceSettings } from "@/lib/ai-providers";
 import type { AnswerKind, Citation, CognelleMessage, CollectionItem, ConversationItem, ConversationPreferences, DocumentItem, TemporaryAttachment } from "@/lib/contracts";
 
 const noSources: Citation[] = [];
@@ -46,6 +49,8 @@ const defaults: ConversationPreferences = { mode: "auto", documentIds: null };
 
 type ChatProps = {
   api: (path: string) => string;
+  catalog?: IntelligenceSettings;
+  onProviderSettings: () => void;
   conversationId: string | null;
   documents: DocumentItem[];
   collections: CollectionItem[];
@@ -96,12 +101,15 @@ async function chatFetch(input: Parameters<typeof fetch>[0], init?: Parameters<t
 }
 
 function ChatSession({
-  api, conversationId, documents, collections, maxUploadBytes, documentsLoading, documentsError, onReloadDocuments,
+  api, catalog, onProviderSettings, conversationId, documents, collections, maxUploadBytes, documentsLoading, documentsError, onReloadDocuments,
   selectedChunkId, firstQuestion, initialMessages, initialConversation, onFirstQuestion, onConsumeFirstQuestion,
   onImport, onSource, onConversationChanged, onRestore,
 }: ChatProps & { initialMessages: CognelleMessage[]; initialConversation?: ConversationItem }) {
   const [draft, setDraft] = useState("");
-  const [preferences, setPreferences] = useState<ConversationPreferences>(initialConversation ?? defaults);
+  const [savedPreferences, setPreferences] = useState<ConversationPreferences | null>(initialConversation ?? null);
+  const preferences = savedPreferences ?? {
+    ...defaults, mode: catalog?.preferences.defaultIntelligenceMode ?? defaults.mode,
+  };
   const [attachments, setAttachments] = useState<TemporaryAttachment[]>(firstQuestion?.attachments ?? []);
   const [clock, setClock] = useState(() => Date.now());
   const [attachmentDialog, setAttachmentDialog] = useState(false);
@@ -114,6 +122,7 @@ function ChatSession({
   const [localStopped, setLocalStopped] = useState(false);
   const [copyId, setCopyId] = useState("");
   const viewport = useRef<HTMLDivElement>(null);
+  const composerArea = useRef<HTMLDivElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const atBottom = useRef(true);
   const submission = useRef(false);
@@ -230,13 +239,30 @@ function ChatSession({
   }, [draft]);
 
   useLayoutEffect(() => {
+    const content = viewport.current;
+    const overlay = composerArea.current;
+    if (!content || !overlay) return;
+    function measure() {
+      if (!content || !overlay) return;
+      content.style.setProperty("--composer-occlusion", `${overlay.offsetHeight}px`);
+      if (atBottom.current) content.scrollTop = content.scrollHeight;
+    }
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(overlay);
+    return () => observer.disconnect();
+  }, []);
+
+  useLayoutEffect(() => {
     const element = viewport.current;
     if (element && atBottom.current) element.scrollTop = element.scrollHeight;
   }, [messages]);
 
   const busy = status === "submitted" || status === "streaming";
   const awaitingOlder = !busy && messages.at(-1)?.metadata?.status === "streaming" && !localStopped;
-  const { mode, documentIds, collectionIds = [] } = preferences;
+  const { mode, documentIds, collectionIds = [], modelId = null } = preferences;
+  const selectedModel = selectedChatModel(catalog, modelId);
+  const recentModels = messages.toReversed().flatMap((message) => message.metadata?.model ? [message.metadata.model] : []);
   const hasSources = scopedReadyCount(documents, collections, documentIds ?? undefined, collectionIds) > 0;
   const archived = Boolean(initialConversation?.archivedAt);
   const activeAttachments = attachments.filter(({ expiresAt }) => Date.parse(expiresAt) > clock);
@@ -249,14 +275,14 @@ function ChatSession({
   const attachmentIds = mode === "knowledge" ? [] : activeAttachments.map(({ id }) => id);
   const controlsDisabled = busy || syncing || preparing || awaitingOlder || !!firstQuestion || archived || !!removingAttachment;
   const inputDisabled = controlsDisabled || savingPreferences;
-  const maySend = draft.trim().length > 0 && !inputDisabled;
+  const maySend = draft.trim().length > 0 && !inputDisabled && selectedModel?.available !== false;
   const examples = mode === "knowledge" ? knowledgeExamples : generalExamples;
 
   async function updatePreferences(change: Partial<ConversationPreferences>) {
     if (inputDisabled || submission.current || preferenceWrite.current) return;
     setError("");
     if (!conversationId) {
-      setPreferences((previous) => ({ ...previous, ...change }));
+      setPreferences({ ...preferences, ...change });
       return;
     }
     const previous = preferences;
@@ -291,7 +317,7 @@ function ChatSession({
     setPreparing(true);
     setError("");
     try {
-      await onFirstQuestion({ text, mode, documentIds, collectionIds, attachments: activeAttachments });
+      await onFirstQuestion({ text, mode, documentIds, collectionIds, modelId, attachments: activeAttachments });
     } catch (failure) {
       setError(errorText(failure));
       setPreparing(false);
@@ -371,7 +397,10 @@ function ChatSession({
 
               return (
                 <article key={message.id} className="message-assistant" aria-label="Cognelle answer">
-                  <div className="answer-label"><Waypoints aria-hidden="true" /> {kind ? answerLabels[kind] : "Cognelle"}</div>
+                  <div className="answer-label"><Waypoints aria-hidden="true" />
+                    <span>{kind ? answerLabels[kind] : "Cognelle"}</span>
+                    {message.metadata?.model && <span className="assistant-model metadata" title={message.metadata.model.id}>{message.metadata.model.name}</span>}
+                  </div>
                   {writing && (retrieval || !text) && <p className="message-progress" role="status">{progress}</p>}
                   {text && <MessageResponse text={text} citations={citations} allowCitations={allowCitations}
                     streaming={writing} selectedChunkId={selectedChunkId} onSource={onSource} />}
@@ -403,7 +432,7 @@ function ChatSession({
                       </Button>}
                       {last && previousQuestion && !archived && (
                         <Button variant="ghost" size="icon" aria-label="Retry answer" title="Retry answer"
-                          disabled={inputDisabled} onClick={() => void send(previousQuestion, attachmentIds, true, message.id)}><RotateCcw /></Button>
+                          disabled={inputDisabled || selectedModel?.available === false} onClick={() => void send(previousQuestion, attachmentIds, true, message.id)}><RotateCcw /></Button>
                       )}
                     </div>
                   )}
@@ -415,7 +444,7 @@ function ChatSession({
         )}
       </div>
 
-      <div className="composer-area">
+      <div className="composer-area" ref={composerArea}>
         {!nearBottom && (
           <Button className="jump-button" size="icon" aria-label="Jump to latest answer" title="Jump to latest answer"
             onClick={() => { const target = viewport.current; if (target) target.scrollTop = target.scrollHeight; }}>
@@ -435,7 +464,7 @@ function ChatSession({
           </div>
         ) : (
           <>
-            <form className="composer" onSubmit={(event) => void submit(event)} aria-label="Ask a question">
+            <form className="composer glass glass-regular glass-filter" onSubmit={(event) => void submit(event)} aria-label="Ask a question">
               <textarea ref={composer} aria-label="Ask Cognelle" placeholder="Ask Cognelle…"
                 rows={1} value={draft} maxLength={3000} onChange={({ target }) => setDraft(target.value)}
                 onKeyDown={(event) => {
@@ -473,6 +502,8 @@ function ChatSession({
                 <IntelligenceModePicker mode={mode} disabled={controlsDisabled} saving={savingPreferences} onChange={(nextMode) => {
                   if (nextMode !== mode) void updatePreferences({ mode: nextMode });
                 }} />
+                <ModelPicker usageUrl={api("/api/intelligence/usage")} catalog={catalog} selectedId={modelId} recent={recentModels} disabled={controlsDisabled} saving={savingPreferences}
+                  onSelect={(id) => void updatePreferences({ modelId: id })} onSettings={onProviderSettings} />
                 {mode !== "general" && (
                   <ScopePicker documents={documents} collections={collections} collectionIds={collectionIds}
                     value={documentIds ?? undefined} disabled={controlsDisabled} saving={savingPreferences}
@@ -491,6 +522,13 @@ function ChatSession({
                 )}
               </div>
             </form>
+            {selectedModel?.available === false && !busy && (
+              <div className="composer-provider-notice">
+                <span>{catalog?.installation || catalog?.models.some((model) => model.modelType === "chat" && unavailableModelReason(model, catalog.connections) === null)
+                  ? "Choose an available model to send." : "Connect an AI provider to send messages."}</span>
+                <button className="button-text" onClick={onProviderSettings}>Provider settings</button>
+              </div>
+            )}
             <p className="composer-note metadata" aria-live="polite">
               {preparing ? "Opening conversation…" : syncing ? "Saving the conversation…" : savingPreferences ? "Saving mode and sources…" :
                 mode === "knowledge" && activeAttachments.length ? "Temporary attachments are used in Auto and General." :

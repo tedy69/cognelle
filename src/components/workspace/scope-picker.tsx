@@ -61,7 +61,7 @@ export function ScopePicker({
         </Button>
       </Popover.Trigger>
       <Popover.Portal>
-        <Popover.Content className="popover-panel" align="start" sideOffset={7} collisionPadding={8}>
+        <Popover.Content className="popover-panel glass glass-frosted glass-filter glass-transient" align="start" sideOffset={7} collisionPadding={8}>
           <p className="scope-heading">Choose sources</p>
           <label className="scope-option">
             <input type="checkbox" disabled={saving} checked={all}

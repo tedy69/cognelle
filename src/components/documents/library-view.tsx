@@ -119,6 +119,7 @@ export function LibraryView({
   onReload: () => void;
 }) {
   const [query, setQuery] = useState("");
+  const [sort, setSort] = useState("newest");
   const [status, setStatus] = useState("");
   const [deleting, setDeleting] = useState<DocumentItem>();
   const [collectionDialog, setCollectionDialog] = useState<"new" | CollectionItem>();
@@ -135,6 +136,11 @@ export function LibraryView({
       : !status || document.status === status;
     return statusMatch && document.name.toLocaleLowerCase().includes(needle)
       && (!activeCollection || activeCollection.documentIds.includes(document.id));
+  }).sort((left, right) => {
+    if (sort === "name") return left.name.localeCompare(right.name);
+    if (sort === "size") return right.bytes - left.bytes;
+    if (sort === "status") return left.status.localeCompare(right.status) || left.name.localeCompare(right.name);
+    return Date.parse(right.updatedAt) - Date.parse(left.updatedAt);
   });
 
   async function mutate(document: DocumentItem, method: "DELETE" | "POST") {
@@ -210,7 +216,7 @@ export function LibraryView({
               <Button><FilePlus2 /> Add text <ChevronDown /></Button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
-              <DropdownMenu.Content className="menu-panel" align="end" sideOffset={5}>
+              <DropdownMenu.Content className="menu-panel glass glass-frosted glass-filter glass-transient" align="end" sideOffset={5}>
                 <DropdownMenu.Item className="menu-item" onSelect={() => setTextSource("note")}><FilePlus2 /> New note</DropdownMenu.Item>
                 <DropdownMenu.Item className="menu-item" onSelect={() => setTextSource("pasted_text")}><ClipboardPaste /> Paste text</DropdownMenu.Item>
               </DropdownMenu.Content>
@@ -226,7 +232,7 @@ export function LibraryView({
             <Button size="small"><Folder /> <span>{activeCollection?.name ?? "All documents"}</span> <ChevronDown /></Button>
           </DropdownMenu.Trigger>
           <DropdownMenu.Portal>
-            <DropdownMenu.Content className="menu-panel" align="start" sideOffset={6}>
+            <DropdownMenu.Content className="menu-panel glass glass-frosted glass-filter glass-transient" align="start" sideOffset={6}>
               <DropdownMenu.Label className="menu-label">Collections</DropdownMenu.Label>
               <DropdownMenu.RadioGroup value={collectionId ?? ""} onValueChange={(value) => setCollectionId(value || null)}>
                 <DropdownMenu.RadioItem className="menu-item" value="">All documents</DropdownMenu.RadioItem>
@@ -249,7 +255,16 @@ export function LibraryView({
             <option value="">All statuses</option>
             <option value="ready">Ready</option>
             <option value="active">In progress</option>
-            <option value="failed">Failed</option>
+${''}            <option value="failed">Failed</option>
+          </select>
+        </label>
+        <label>
+          <span className="sr-only">Sort documents</span>
+          <select className="input" value={sort} onChange={({ target }) => setSort(target.value)}>
+            <option value="newest">Newest first</option>
+            <option value="name">Name</option>
+            <option value="size">Size</option>
+            <option value="status">Status</option>
           </select>
         </label>
       </div>
@@ -306,7 +321,7 @@ export function LibraryView({
                         <Button size="icon" variant="ghost" aria-label={`Actions for ${document.name}`} disabled={pending === document.id}><Ellipsis /></Button>
                       </DropdownMenu.Trigger>
                       <DropdownMenu.Portal>
-                        <DropdownMenu.Content className="menu-panel" align="end" sideOffset={5}>
+                        <DropdownMenu.Content className="menu-panel glass glass-frosted glass-filter glass-transient" align="end" sideOffset={5}>
                           <DropdownMenu.Item className="menu-item" onSelect={() => onPreview(document.id)}><FileText /> View document</DropdownMenu.Item>
                           {document.status === "failed" && <DropdownMenu.Item className="menu-item" onSelect={() => void mutate(document, "POST")}>Retry ingestion</DropdownMenu.Item>}
                           <DropdownMenu.Item className="menu-item danger-text" onSelect={() => {

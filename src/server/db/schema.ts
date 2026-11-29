@@ -3,7 +3,7 @@ import {
   text, timestamp, unique, uuid, vector,
 } from "drizzle-orm/pg-core";
 import type { UIMessage } from "ai";
-import { intelligenceModes, type TurnSelection } from "../../lib/contracts";
+import { intelligenceModes, type ModelIdentity, type TurnSelection } from "../../lib/contracts";
 import type { FileSourceType } from "../../lib/source-types";
 import type { ExtractedPage } from "../chunking";
 
@@ -100,7 +100,7 @@ export const documentChunks = pgTable("document_chunks", {
   endOffset: integer("end_offset").notNull(),
   text: text("text").notNull(),
   tokenEstimate: integer("token_estimate").notNull(),
-  embedding: vector("embedding", { dimensions: 768 }).notNull(),
+  embedding: vector("embedding", { dimensions: 768 }),
   profile: text("profile").notNull(),
 }, (table) => [
   unique().on(table.documentId, table.version, table.ordinal),
@@ -118,6 +118,7 @@ export const conversations = pgTable("conversations", {
   mode: text("mode", { enum: intelligenceModes }).notNull().default("auto"),
   documentIds: uuid("document_ids").array(),
   collectionIds: uuid("collection_ids").array().notNull().default([]),
+  chatModel: text("chat_model"),
   archivedAt: time("archived_at"),
   createdAt: time("created_at").notNull().defaultNow(),
   updatedAt: time("updated_at").notNull().defaultNow(),
@@ -141,6 +142,7 @@ export const messages = pgTable("messages", {
   mode: text("intelligence_mode", { enum: intelligenceModes }),
   answerKind: text("answer_kind", { enum: ["general", "grounded", "abstained"] }),
   knowledgeSelection: jsonb("knowledge_selection").$type<TurnSelection>(),
+  generationModel: jsonb("generation_model").$type<ModelIdentity>(),
   usage: jsonb("usage"),
   createdAt: time("created_at").notNull().defaultNow(),
 }, (table) => [

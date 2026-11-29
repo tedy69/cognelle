@@ -2,6 +2,8 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import pg, { type PoolClient } from "pg";
 import { getConfig } from "../config";
 import { logger } from "../logger";
+import * as embeddingSchema from "./embedding-schema";
+import * as providerSchema from "./provider-schema";
 import * as schema from "./schema";
 
 function createPool() {
@@ -25,7 +27,7 @@ export function getPool(): pg.Pool {
 }
 
 export function getDb() {
-  return drizzle(getPool(), { schema });
+  return drizzle(getPool(), { schema: { ...schema, ...providerSchema, ...embeddingSchema } });
 }
 
 export async function transaction<T>(operation: (client: PoolClient) => Promise<T>): Promise<T> {

@@ -1,8 +1,9 @@
 import { removeExpiredAttachments } from "../server/attachments";
+import { processEmbeddingMigration, reconcileEmbeddingMigrations } from "../server/ai/embeddings/migrations";
 import { getConfig } from "../server/config";
 import { getPool } from "../server/db";
 import { processRun, reconcileIngestion } from "../server/ingestion";
-import { ingestionQueue, initializeQueue, stopQueue } from "../server/jobs";
+import { embeddingMigrationQueue, ingestionQueue, initializeQueue, stopQueue } from "../server/jobs";
 import { logger } from "../server/logger";
 import { removeOrphanFiles } from "../server/storage";
 
@@ -17,11 +18,23 @@ async function main() {
     await processRun(job.data.runId, job.signal, job.retryCount < 2);
   });
 
+  await boss.work<{ migrationId: string }>(embeddingMigrationQueue, {
+    localConcurrency: 1,
+    pollingIntervalSeconds: 1,
+    heartbeatRefreshSeconds: 10,
+  }, async ([job]) => {
+    await processEmbeddingMigration(job.data.migrationId, job.id, job.signal);
+  });
+
   let maintenance: Promise<void> | undefined;
   const maintain = () => {
     maintenance ??= (async () => {
       await reconcileIngestion(async (id) => {
         const job = await boss.getJobById(ingestionQueue, id);
+        return !job || job.state === "failed" || job.state === "cancelled" || job.state === "completed";
+      });
+      await reconcileEmbeddingMigrations(async (id) => {
+        const job = await boss.getJobById(embeddingMigrationQueue, id);
         return !job || job.state === "failed" || job.state === "cancelled" || job.state === "completed";
       });
       await removeOrphanFiles(async (key) => {
