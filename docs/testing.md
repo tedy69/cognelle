@@ -32,6 +32,8 @@ Set both variables to `false` and repeat to verify private installations. Use `C
 
 For the guided provider setup test, use an isolated instance with public sign-up enabled, no installation model, and credential encryption configured. Allow the exact fixture origin `http://127.0.0.1:3212` in `AI_ALLOWED_PRIVATE_PROVIDER_ORIGINS` for that instance. Run `COGNELLE_E2E_PROVIDER_SETUP=1 pnpm test:e2e provider-setup`. The test checks an invalid key, resumes model selection after closing the dialog, and streams the first answer through the fixture.
 
+With that same configuration, start the worker and leave installation embeddings unconfigured. Run `COGNELLE_E2E_KNOWLEDGE_WALKTHROUGH=1 pnpm test:e2e knowledge-walkthrough`. The walkthrough checks in-place embedding setup, the bundled PDF and a personal upload, and a grounded chat scoped to the chosen source.
+
 ## Browser journeys
 
 Use a separate local app and worker with `RAG_PROVIDER=test` and `COGNELLE_ALLOW_TEST_PROVIDER=true`. Set `DAILY_MESSAGE_LIMIT=12` for the test instance. Provision two fresh disposable accounts via `pnpm user:create` and pass their credentials through these environment variables.

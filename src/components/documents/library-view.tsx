@@ -1,7 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
-import { ArrowLeft, BookOpen, ChevronDown, ClipboardPaste, Ellipsis, FilePlus2, FileText, Folder, FolderPlus, Folders, Search, Trash2, Upload } from "lucide-react";
+import { ArrowLeft, BookOpen, ChevronDown, ClipboardPaste, Ellipsis, FilePlus2, FileText, Folder, FolderPlus, Folders, MessageCircle, Search, Trash2, Upload } from "lucide-react";
 import { DropdownMenu } from "radix-ui";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
@@ -11,6 +11,7 @@ import { writtenSourceCharacterLimit, type WrittenSourceType } from "@/lib/sourc
 import type { CollectionItem, DocumentItem, WorkspaceSettings } from "@/lib/contracts";
 
 import { formatBytes, formatDocumentDate } from "./document-format";
+import { uploadDocument } from "./document-import";
 import { isSupportedSourceFile, sourceFileAccept, sourceFileTypes } from "./source-files";
 
 function FileType({ document }: { document: DocumentItem }) {
@@ -52,11 +53,7 @@ export function UploadDialog({
     let completed = 0;
     try {
       for (const file of files) {
-        const body = new FormData();
-        body.append("file", file);
-        const result = await request<{ document: DocumentItem; duplicate?: boolean }>(
-          api("/api/documents"), { method: "POST", body },
-        );
+        const result = await uploadDocument(api("/api/documents"), file);
         completed++;
         done.push(result.duplicate ? `${file.name} is already in your Library.` : `${result.document.name} was queued for indexing.`);
       }
@@ -103,7 +100,8 @@ export function UploadDialog({
 }
 
 export function LibraryView({
-  api, documents, collections, collectionId, setCollectionId, collectionsView, selectedId, loading, error, onImport, onPreview, onReload,
+  api, documents, collections, collectionId, setCollectionId, collectionsView, selectedId, loading, error,
+  onImport, onPreview, onReload, onWalkthrough, onAsk,
 }: {
   api: (path: string) => string;
   documents: DocumentItem[];
@@ -117,6 +115,8 @@ export function LibraryView({
   onImport: (files?: File[]) => void;
   onPreview: (id: string) => void;
   onReload: () => void;
+  onWalkthrough: (file?: File) => void;
+  onAsk: (document: DocumentItem) => void;
 }) {
   const [query, setQuery] = useState("");
   const [sort, setSort] = useState("newest");
@@ -129,6 +129,7 @@ export function LibraryView({
   const [notice, setNotice] = useState("");
   const [dragging, setDragging] = useState(false);
   const activeCollection = collections.find(({ id }) => id === collectionId);
+  const firstLibrary = !collectionsView && !activeCollection && !documents.length && !loading && !error;
   const needle = query.trim().toLocaleLowerCase();
   const visible = documents.filter((document) => {
     const statusMatch = status === "active"
@@ -222,7 +223,7 @@ export function LibraryView({
               </DropdownMenu.Content>
             </DropdownMenu.Portal>
           </DropdownMenu.Root>
-          <Button variant="default" onClick={() => onImport()}><Upload /> Import</Button>
+          <Button variant={firstLibrary ? "outline" : "default"} onClick={() => onImport()}><Upload /> Import</Button>
         </div>
       </header>
 
@@ -288,12 +289,23 @@ ${''}            <option value="failed">Failed</option>
             event.preventDefault();
             setDragging(false);
             const files = Array.from(event.dataTransfer.files);
-            if (files.length) onImport(files);
+            if (files.length === 1 && !collectionsView && !activeCollection) onWalkthrough(files[0]);
+            else if (files.length) onImport(files);
           }}>
           <span className="section-icon"><BookOpen aria-hidden="true" /></span>
-          <h2>Import your first document</h2>
-          <p>Choose a {sourceFileTypes} file, or drop it here.</p>
-          <Button onClick={() => onImport()}><Upload /> Choose documents</Button>
+          {firstLibrary ? (
+            <>
+              <h2>Try your first cited answer</h2>
+              <p>Add a document or try a sample PDF. Then ask a question and open the passage behind the answer.</p>
+              <Button variant="default" onClick={() => onWalkthrough()}><BookOpen /> Get started</Button>
+            </>
+          ) : (
+            <>
+              <h2>Import your first document</h2>
+              <p>Choose a {sourceFileTypes} file, or drop it here.</p>
+              <Button onClick={() => onImport()}><Upload /> Choose documents</Button>
+            </>
+          )}
         </div>
       ) : visible.length > 0 ? (
         <div className="library-table-wrap">
@@ -323,6 +335,9 @@ ${''}            <option value="failed">Failed</option>
                       <DropdownMenu.Portal>
                         <DropdownMenu.Content className="menu-panel glass glass-frosted glass-filter glass-transient" align="end" sideOffset={5}>
                           <DropdownMenu.Item className="menu-item" onSelect={() => onPreview(document.id)}><FileText /> View document</DropdownMenu.Item>
+                          {document.status === "ready" && (
+                            <DropdownMenu.Item className="menu-item" onSelect={() => onAsk(document)}><MessageCircle /> Ask about this document</DropdownMenu.Item>
+                          )}
                           {document.status === "failed" && <DropdownMenu.Item className="menu-item" onSelect={() => void mutate(document, "POST")}>Retry ingestion</DropdownMenu.Item>}
                           <DropdownMenu.Item className="menu-item danger-text" onSelect={() => {
                             setActionError("");

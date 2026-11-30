@@ -5,29 +5,32 @@ import { useEffect, useRef, useState, type FormEvent, type RefObject } from "rea
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
 import { errorText, json, request, RequestError } from "@/components/workspace/client-api";
-import type { IntelligenceSettings, ProviderConnection, ProviderModel, ProviderType } from "@/lib/ai-providers";
+import type { IntelligenceSettings, ProviderConnection, ProviderModel, ProviderModelType, ProviderType } from "@/lib/ai-providers";
 import { ProviderKeyInput, ProviderSelect, ProviderUrlInput } from "./provider-fields";
 import { keyLinks, providerLabels, unavailableModelReason } from "./provider-labels";
 
-function chatModels(models: ProviderModel[], connections: ProviderConnection[]) {
-  return models.filter((model) => model.modelType === "chat" && unavailableModelReason(model, connections) === null);
+function availableModels(models: ProviderModel[], connections: ProviderConnection[], modelType: ProviderModelType) {
+  return models.filter((model) => model.modelType === modelType && unavailableModelReason(model, connections) === null);
 }
 
-export function ProviderSetup({ catalog, api, onClose, onSettings, onModels, onChanged, onDone, restoreFocus }: {
+export function ProviderSetup({ catalog, api, onClose, onSettings, onModels, onChanged, onDone, restoreFocus, modelType = "chat" }: {
   catalog: IntelligenceSettings;
   api: (path: string) => string;
   onClose: () => void;
   onSettings: () => void;
   onModels: () => void;
   onChanged: () => Promise<void>;
-  onDone: () => void;
-  restoreFocus: RefObject<HTMLElement | null>;
+  onDone: (modelId: string) => void;
+  restoreFocus?: RefObject<HTMLElement | null>;
+  modelType?: ProviderModelType;
 }) {
+  const embedding = modelType === "embedding";
+  const providers = catalog.providers.filter((provider) => !embedding || provider.embeddingSupported);
   const [provider, setProvider] = useState<ProviderType>(() =>
-    catalog.providers.find(({ keyRequired }) => catalog.credentialStorageConfigured || !keyRequired)?.id ?? "google");
+    providers.find(({ keyRequired }) => catalog.credentialStorageConfigured || !keyRequired)?.id ?? "google");
   const [baseUrl, setBaseUrl] = useState("");
   const [models, setModels] = useState<ProviderModel[] | undefined>(() => {
-    const available = chatModels(catalog.models, catalog.connections);
+    const available = availableModels(catalog.models, catalog.connections, modelType);
     return available.length ? available : undefined;
   });
   const [modelId, setModelId] = useState("");
@@ -52,9 +55,11 @@ export function ProviderSetup({ catalog, api, onClose, onSettings, onModels, onC
     try {
       if (choosing) {
         if (!selected) return;
-        await request(api("/api/intelligence/preferences"), json("PATCH", { defaultChatModelId: selected }));
-        await onChanged();
-        onDone();
+        if (!embedding) {
+          await request(api("/api/intelligence/preferences"), json("PATCH", { defaultChatModelId: selected }));
+          await onChanged();
+        }
+        onDone(selected);
         return;
       }
       const apiKey = String(new FormData(form).get("apiKey") ?? "").trim();
@@ -65,8 +70,8 @@ export function ProviderSetup({ catalog, api, onClose, onSettings, onModels, onC
           ...(apiKey && { apiKey }),
         }),
       );
-      const nextModels = chatModels(result.models, [result.connection]);
-      const suggested = definition?.suggestedModels.find(({ modelType }) => modelType === "chat");
+      const nextModels = availableModels(result.models, [result.connection], modelType);
+      const suggested = definition?.suggestedModels.find((model) => model.modelType === modelType);
       setModelId(nextModels.find(({ externalModelId }) => externalModelId === suggested?.externalModelId)?.id ?? "");
       setModels(nextModels);
       void onChanged();
@@ -87,23 +92,25 @@ export function ProviderSetup({ catalog, api, onClose, onSettings, onModels, onC
   }
 
   return (
-    <Dialog open title={choosing ? "Choose a chat model" : "Connect an AI provider"}
-      description={choosing ? "Cognelle will use this model for new chats." : "Use an API key from your provider. Usage is billed by the provider."}
+    <Dialog open title={choosing ? (embedding ? "Choose an embedding model" : "Choose a chat model")
+      : embedding ? "Connect an embedding provider" : "Connect an AI provider"}
+      description={choosing ? embedding ? "Cognelle uses this model to index and search your Library."
+        : "Cognelle will use this model for new chats." : "Use an API key from your provider. Usage is billed by the provider."}
       onOpenChange={(open) => { if (!open) onClose(); }} dismissable={!pending}
       restoreFocus={restoreFocus} className="mobile-sheet">
       <form method="post" className="dialog-form" onSubmit={(event) => void submit(event)} aria-busy={pending}>
         {models ? models.length ? (
-          <label className="field">Chat model
+          <label className="field">{embedding ? "Embedding model" : "Chat model"}
             <select ref={modelSelect} value={selected} onChange={({ target }) => setModelId(target.value)} required disabled={pending}>
               <option value="" disabled>Select a model</option>
               {models.map((model) => <option key={model.id} value={model.id}>{model.displayName} · {providerLabels[model.provider]}</option>)}
             </select>
           </label>
         ) : (
-          <p className="settings-warning">This provider returned no chat models. Register a model in Settings to continue.</p>
+          <p className="settings-warning">This provider returned no {modelType} models. Register a model in Settings to continue.</p>
         ) : (
           <>
-            <ProviderSelect providers={catalog.providers} value={provider} credentialsConfigured={catalog.credentialStorageConfigured}
+            <ProviderSelect providers={providers} value={provider} credentialsConfigured={catalog.credentialStorageConfigured}
               onChange={(value) => { setProvider(value); setBaseUrl(""); setError(""); }} disabled={pending} />
             {definition?.baseUrlRequired && <ProviderUrlInput value={baseUrl} onChange={setBaseUrl} disabled={pending} />}
             {catalog.credentialStorageConfigured ? (
@@ -124,7 +131,8 @@ export function ProviderSetup({ catalog, api, onClose, onSettings, onModels, onC
             <>
               <Button variant="ghost" disabled={pending} onClick={() => goToSettings(onSettings)}>Provider settings</Button>
               <Button type="submit" variant="default" disabled={pending || (choosing && !selected)}>
-                {choosing ? (pending ? "Saving model…" : "Use model and start chat") : (pending ? "Checking connection…" : "Check connection")}
+                {choosing ? (pending ? "Saving model…" : embedding ? "Use embedding model" : "Use model and start chat")
+                  : (pending ? "Checking connection…" : "Check connection")}
               </Button>
             </>
           )}

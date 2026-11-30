@@ -7,7 +7,7 @@ function json(response: ServerResponse, body: unknown, status = 200) {
   response.writeHead(status, { "Content-Type": "application/json" }).end(JSON.stringify(body));
 }
 
-export async function startProviderFixture() {
+export async function startProviderFixture({ embeddings = false } = {}) {
   const calls: { model: string; messages: unknown }[] = [];
   const server = createServer((request, response) => {
     void (async () => {
@@ -17,26 +17,44 @@ export async function startProviderFixture() {
         return;
       }
       if (path === "/v1/models" && request.method === "GET") {
-        json(response, { data: [{ id: "cognelle-compatible" }] });
+        json(response, { data: [{ id: "cognelle-compatible" },
+          ...(embeddings ? [{ id: "text-embedding-fixture", dimensions: 64 }] : [])] });
         return;
       }
       if (path === "/api/tags" && request.method === "GET") {
         json(response, { models: [{ name: "cognelle-local:latest", model: "cognelle-local:latest" }] });
         return;
       }
-      if (path !== "/v1/chat/completions" || request.method !== "POST") {
+      if (request.method !== "POST" || (path !== "/v1/chat/completions" && !(embeddings && path === "/v1/embeddings"))) {
         json(response, { error: { code: "model_not_found" } }, 404);
         return;
       }
       let payload = "";
       for await (const chunk of request) payload += String(chunk);
+      if (path === "/v1/embeddings") {
+        const { input, model } = JSON.parse(payload) as { input: string | string[]; model: string };
+        const values = typeof input === "string" ? [input] : input;
+        json(response, {
+          object: "list", model,
+          data: values.map((value, index) => ({
+            object: "embedding", index,
+            embedding: Array.from({ length: 64 }, (_, dimension) => Number(dimension === (/example release/i.test(value) ? 1 : 0))),
+          })),
+          usage: { prompt_tokens: values.length, total_tokens: values.length },
+        });
+        return;
+      }
       const { model, messages, stream } = JSON.parse(payload) as { model: string; messages: unknown; stream?: boolean };
       calls.push({ model, messages });
       const local = model === "cognelle-local:latest";
-      const grounded = JSON.stringify(messages).includes("sapphire access code is RIVER-84");
-      const answer = grounded
-        ? "The sapphire access code is RIVER-84. [1]"
-        : local ? "Ollama fixture response." : "Compatible fixture response.";
+      const context = JSON.stringify(messages).replace(/(?:\\+n|\s)+/gu, " ");
+      const facts = [
+        "The sapphire access code is RIVER-84.",
+        "Before publishing the example release, confirm sign-in, upload one PDF, and open a citation on desktop and mobile.",
+        "The local review begins on Tuesdays at 09:30.",
+      ];
+      const fact = facts.find((sentence) => context.includes(sentence));
+      const answer = fact ? `${fact} [1]` : local ? "Ollama fixture response." : "Compatible fixture response.";
       const meta = { id: "cognelle-fixture-response", created: 1, model };
       const usage = { prompt_tokens: 42, completion_tokens: 7, total_tokens: 49 };
       if (!stream) {

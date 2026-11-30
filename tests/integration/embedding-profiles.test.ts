@@ -90,6 +90,8 @@ describe.skipIf(!databaseUrl)("workspace embedding profiles", () => {
 
     await expect(startEmbeddingMigration(outside.workspaceId, outside.userId, { modelId: fixture.firstModel }))
       .rejects.toMatchObject({ status: 404 });
+    await expect(startEmbeddingMigration(owner.workspaceId, owner.userId, { modelId: fixture.firstModel, initial: true }))
+      .rejects.toMatchObject({ code: "EMBEDDING_INDEX_POPULATED" });
     const migration = await startEmbeddingMigration(owner.workspaceId, owner.userId, { modelId: fixture.firstModel });
     expect(migration).toMatchObject({ status: "queued", totalChunks: 19, embeddedChunks: 0 });
     await expect(startEmbeddingMigration(owner.workspaceId, owner.userId, { modelId: fixture.secondModel }))

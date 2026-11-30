@@ -46,6 +46,7 @@ const retrievalLabels = {
 
 export type DraftQuestion = ConversationPreferences & { text: string; attachments: TemporaryAttachment[] };
 export type FirstQuestion = { text: string; conversationId: string; attachments: TemporaryAttachment[] };
+export type ScopedDraft = { text: string; documentId: string };
 
 const defaults: ConversationPreferences = { mode: "auto", documentIds: null };
 
@@ -64,6 +65,7 @@ type ChatProps = {
   onReloadDocuments: () => void;
   selectedChunkId?: string;
   firstQuestion?: FirstQuestion;
+  scopedDraft?: ScopedDraft;
   onFirstQuestion: (input: DraftQuestion) => Promise<void>;
   onConsumeFirstQuestion: () => void;
   onImport: () => void;
@@ -107,11 +109,12 @@ async function chatFetch(input: Parameters<typeof fetch>[0], init?: Parameters<t
 function ChatSession({
   api, catalog, onProviderSettings, onModelSettings, onCatalogChanged, conversationId, documents, collections,
   maxUploadBytes, documentsLoading, documentsError, onReloadDocuments,
-  selectedChunkId, firstQuestion, initialMessages, initialConversation, onFirstQuestion, onConsumeFirstQuestion,
+  selectedChunkId, firstQuestion, scopedDraft, initialMessages, initialConversation, onFirstQuestion, onConsumeFirstQuestion,
   onImport, onSource, onConversationChanged, onRestore,
 }: ChatProps & { initialMessages: CognelleMessage[]; initialConversation?: ConversationItem }) {
-  const [draft, setDraft] = useState("");
-  const [savedPreferences, setPreferences] = useState<ConversationPreferences | null>(initialConversation ?? null);
+  const [draft, setDraft] = useState(scopedDraft?.text ?? "");
+  const [savedPreferences, setPreferences] = useState<ConversationPreferences | null>(initialConversation ??
+    (scopedDraft ? { mode: "knowledge", documentIds: [scopedDraft.documentId] } : null));
   const preferences = savedPreferences ?? {
     ...defaults, mode: catalog?.preferences.defaultIntelligenceMode ?? defaults.mode,
   };

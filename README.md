@@ -14,7 +14,7 @@ Cognelle is a self-hosted AI intelligence workspace that combines everyday chat 
 
 1. Create an account to open your personal workspace.
 2. Choose **Connect an AI provider** in Cognelle Ask. Check your key and choose a default chat model.
-3. Ask a question in **Cognelle Ask**. To try citations, configure an embedding model under **Knowledge & Embeddings**, then index a sample document and select **Knowledge** in the composer.
+3. Ask a question in **Cognelle Ask**. To try citations, open the empty **Library** and choose **Get started**. Use your own document or the sample PDF, then open and send the suggested question.
 
 ## Features
 

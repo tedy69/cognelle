@@ -9,29 +9,7 @@ import { useRemote } from "@/components/workspace/use-remote";
 import type { IntelligenceSettings } from "@/lib/ai-providers";
 import type { DocumentItem } from "@/lib/contracts";
 import { providerLabels, unavailableModelReason } from "./provider-labels";
-
-type EmbeddingProfile = {
-  id: string | null;
-  modelId: string | null;
-  connectionId: string | null;
-  provider: string;
-  model: string;
-  dimensions: number;
-  legacy: boolean;
-  available: boolean;
-};
-
-type EmbeddingState = {
-  active: EmbeddingProfile | null;
-  pending: EmbeddingProfile | null;
-  migration: {
-    id: string;
-    status: "queued" | "running" | "failed" | "complete";
-    embeddedChunks: number;
-    totalChunks: number;
-    errorMessage: string | null;
-  } | null;
-};
+import type { EmbeddingState } from "./embedding-state";
 
 function providerName(provider: string) {
   return Object.entries(providerLabels).find(([id]) => id === provider)?.[1] ?? provider;

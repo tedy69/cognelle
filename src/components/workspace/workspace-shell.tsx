@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CS
 import { Archive, ChevronRight, MessageCircle, PanelLeft, PanelRightClose, Plus, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog } from "@/components/ui/dialog";
-import { ChatView, type DraftQuestion, type FirstQuestion } from "@/components/chat/chat-view";
+import { ChatView, type DraftQuestion, type FirstQuestion, type ScopedDraft } from "@/components/chat/chat-view";
 import { LibraryView, UploadDialog } from "@/components/documents/library-view";
 import { SourceInspector } from "@/components/documents/source-inspector";
 import { json, errorText, request } from "./client-api";
@@ -21,6 +21,7 @@ import type { Citation, CollectionItem, ConversationItem, DocumentItem, Retrieva
 
 const LabView = dynamic(() => import("@/components/lab/lab-view"));
 const SettingsView = dynamic(() => import("./settings-view"));
+const KnowledgeWalkthrough = dynamic(() => import("@/components/documents/knowledge-walkthrough").then(({ KnowledgeWalkthrough }) => KnowledgeWalkthrough));
 const emptyDocuments: DocumentItem[] = [];
 const emptyConversations: ConversationItem[] = [];
 const emptyCollections: CollectionItem[] = [];
@@ -93,12 +94,14 @@ export function WorkspaceShell({
   const [drawer, setDrawer] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
   const [upload, setUpload] = useState<File[]>();
+  const [walkthrough, setWalkthrough] = useState<{ file?: File }>();
   const [action, setAction] = useState<ConversationAction>();
   const [actionNotice, setActionNotice] = useState("");
   const [actionError, setActionError] = useState("");
   const [chatRevision, setChatRevision] = useState(0);
   const archiveWrite = useRef(false);
   const [firstQuestion, setFirstQuestion] = useState<FirstQuestion>();
+  const [scopedDraft, setScopedDraft] = useState<ScopedDraft>();
   const [draftVersion, setDraftVersion] = useState(0);
   const [workspaceName, setWorkspaceName] = useState(workspace.name);
   const sidebarWidth = useSyncExternalStore(subscribePreferences, () => {
@@ -193,11 +196,20 @@ export function WorkspaceShell({
 
   const startNewChat = useCallback(() => {
     setDraftVersion((value) => value + 1);
+    setScopedDraft(undefined);
     setDrawer(false);
     setCitation(undefined);
     if (section === "chat") updateQuery({ conversation: null, document: null, page: null, view: null });
     else router.push(`${base}/chat`);
   }, [base, router, section]);
+
+  const askAboutDocument = useCallback((document: DocumentItem, question = "What are the main points in this document? Cite the relevant passages.") => {
+    setWalkthrough(undefined);
+    setCitation(undefined);
+    setScopedDraft({ text: question, documentId: document.id });
+    setDraftVersion((value) => value + 1);
+    router.push(`${base}/chat`);
+  }, [base, router]);
 
   const startQuestion = useCallback(async ({ text, mode, documentIds, collectionIds, modelId, attachments }: DraftQuestion) => {
     const initialUrl = location.href;
@@ -206,6 +218,7 @@ export function WorkspaceShell({
     );
     if (location.href === initialUrl) {
       setFirstQuestion({ text, conversationId: conversation.id, attachments });
+      setScopedDraft(undefined);
       updateQuery({ conversation: conversation.id, document: null, page: null, view: null }, "replace");
     }
     void reloadConversations();
@@ -299,6 +312,7 @@ export function WorkspaceShell({
               maxUploadBytes={settings.data?.limits.maxUploadBytes}
               documentsLoading={docs.loading} documentsError={docs.error} onReloadDocuments={libraryChanged}
               selectedChunkId={selection?.citation?.chunkId}
+              scopedDraft={conversationId ? undefined : scopedDraft}
               firstQuestion={firstQuestion} onFirstQuestion={startQuestion} onConsumeFirstQuestion={consumeFirst}
               onImport={openUpload} onSource={showCitation} onConversationChanged={conversationChanged} onRestore={restoreConversation} />
           ))}
@@ -308,7 +322,8 @@ export function WorkspaceShell({
               setCollectionId={(id) => updateQuery({ collection: id, document: null, page: null }, "replace")}
               selectedId={documentId ?? undefined}
               loading={docs.loading || (collectionsView && groups.loading)} error={docs.error ?? groups.error}
-              onImport={openUpload} onPreview={showDocument} onReload={libraryChanged} />
+              onImport={openUpload} onPreview={showDocument} onReload={libraryChanged}
+              onWalkthrough={(file) => setWalkthrough({ file })} onAsk={askAboutDocument} />
           )}
           {section === "lab" && <LabView api={api} documents={documents} collections={collections} onInspect={showResult} onSource={showCitation} />}
           {section === "settings" && <SettingsView api={api} base={base} section={settingsSection}
@@ -344,6 +359,14 @@ export function WorkspaceShell({
       {upload && (
         <UploadDialog api={api} limits={settings.data?.limits} initialFiles={upload}
           onClose={() => setUpload(undefined)} onImported={libraryChanged} />
+      )}
+      {walkthrough && section === "library" && (
+        <KnowledgeWalkthrough api={api} catalog={catalog.data} catalogError={catalog.error}
+          owner={settings.data?.role === "owner"} initialFile={walkthrough.file} maxUploadBytes={settings.data?.limits.maxUploadBytes}
+          documents={documents} documentsError={docs.error} onLibraryChanged={libraryChanged} onCatalogChanged={reloadCatalog}
+          onSettings={() => { setWalkthrough(undefined); openProviderSettings(); }}
+          onModels={() => { setWalkthrough(undefined); navigateSettings("models"); }}
+          onClose={() => setWalkthrough(undefined)} onAsk={askAboutDocument} />
       )}
       {action && (
         <ConversationDialog api={api} action={action} onClose={() => setAction(undefined)} onDone={() => {

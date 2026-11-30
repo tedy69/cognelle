@@ -4,7 +4,7 @@ import { AppError } from "@/server/errors";
 import { api, json, readJson, workspaceAccess } from "@/server/http/request";
 
 const migrationInput = z.union([
-  z.object({ modelId: z.uuid(), dimensions: z.number().int().min(1).max(2000).optional() }).strict(),
+  z.object({ modelId: z.uuid(), dimensions: z.number().int().min(1).max(2000).optional(), initial: z.literal(true).optional() }).strict(),
   z.object({ retry: z.literal(true) }).strict(),
 ]);
 

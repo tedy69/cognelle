@@ -57,7 +57,7 @@ export async function getEmbeddingSettings(workspaceId: string) {
 }
 
 export async function startEmbeddingMigration(
-  workspaceId: string, userId: string, input: { modelId: string; dimensions?: number },
+  workspaceId: string, userId: string, input: { modelId: string; dimensions?: number; initial?: true },
 ) {
   const metadata = await getEmbeddingModelMetadata(userId, input.modelId);
   const dimensions = input.dimensions ?? metadata.dimensions ?? 768;
@@ -70,6 +70,14 @@ export async function startEmbeddingMigration(
     if (owner !== userId) throw new AppError("FORBIDDEN", "Only the workspace owner can change embeddings.", 403);
     const existing = await latestMigration(workspaceId, client);
     if (existing?.status === "running" || existing?.status === "queued") throw migrationInProgress();
+    if (input.initial) {
+      const { rows: [index] } = await client.query<{ populated: boolean }>(
+        `SELECT EXISTS (SELECT 1 ${readyChunks}) AS populated`, [workspaceId],
+      );
+      if (index.populated) {
+        throw new AppError("EMBEDDING_INDEX_POPULATED", "Review the existing index in Knowledge & Embeddings before changing its model.", 409);
+      }
+    }
     const { rows: [active] } = await client.query<{ id: string }>(`
       SELECT p.id FROM workspace_embedding_state s JOIN embedding_profiles p ON p.workspace_id=s.workspace_id AND p.id=s.active_profile_id
       WHERE s.workspace_id=$1 AND p.connection_id=$2 AND p.model_id=$3 AND p.external_model_id=$4 AND p.dimensions=$5

@@ -721,6 +721,13 @@ kbd {
 .library-notice { margin: 9px 0; }
 .library-drop { border-style: dashed; }
 .library-drop[data-dragging="true"] { border-color: var(--accent); background: var(--selection); }
+.walkthrough-sample { justify-self: start; }
+.walkthrough-sample[aria-pressed="true"] { color: var(--accent); background: var(--selection); }
+.walkthrough-name { overflow-wrap: anywhere; }
+.walkthrough-embedding, .walkthrough-document { display: grid; gap: 9px; border-top: 1px solid var(--border); padding-top: 12px; }
+.walkthrough-embedding h3 { font-size: 14px; font-weight: 650; }
+.walkthrough-embedding .button { justify-self: start; }
+.walkthrough-document progress { width: 100%; accent-color: var(--accent); }
 .library-table-wrap { border: 1px solid var(--border); border-radius: 10px; }
 .library-table { width: 100%; table-layout: fixed; text-align: left; }
 .library-table th, .library-table td { padding: 8px 11px; border-bottom: 1px solid var(--border); vertical-align: middle; }
