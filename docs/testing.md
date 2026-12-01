@@ -9,6 +9,8 @@ pnpm typecheck
 pnpm test
 ```
 
+`pnpm build` followed by `pnpm check:discoverability` checks the production HTML, metadata, canonical host rules and search exclusion. It needs no database by default. To also verify anonymous workspace authorization, set `COGNELLE_DISCOVERABILITY_DATABASE_URL` to a migrated disposable database.
+
 ## Database integration
 
 Point `DATABASE_URL` at a disposable PostgreSQL 17 or newer database with pgvector called `cognelle_integration` and configure the migration environment. Run the migration before the integration suite.

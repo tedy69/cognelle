@@ -18,7 +18,7 @@ export async function signIn(page: Page, credentials?: { email: string; password
   if (!email || !password) {
     throw new Error("Configure COGNELLE_E2E_EMAIL and COGNELLE_E2E_PASSWORD for a disposable account.");
   }
-  await page.goto("/");
+  await page.goto("/login");
   await page.getByRole("textbox", { name: "Email" }).fill(email);
   await page.getByLabel("Password").fill(password);
   await page.getByRole("button", { name: "Sign in", exact: true }).click();

@@ -34,7 +34,7 @@ export function AccountForm({ creating = false }: { creating?: boolean }) {
         setError(result.error.status === 429 ? "Too many attempts. Try again in a minute." : failure);
         return;
       }
-      router.replace("/");
+      router.replace("/workspace");
       router.refresh();
     } catch {
       setError("Could not reach Cognelle. Try again.");

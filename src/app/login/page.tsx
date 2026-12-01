@@ -3,16 +3,17 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { AccountForm } from "@/components/auth/account-form";
 import { Brand } from "@/components/workspace/brand";
+import { privateMetadata } from "@/lib/public-site";
 import { getConfig } from "@/server/config";
 
-export const metadata: Metadata = { title: "Sign in" };
+export const metadata: Metadata = { title: "Sign in", ...privateMetadata };
 
 export default async function SignInPage() {
   await connection();
   return (
     <main className="auth-screen">
       <section className="auth-card" aria-labelledby="sign-in-heading">
-        <Brand />
+        <Link href="/" aria-label="About Cognelle"><Brand /></Link>
         <div>
           <h1 id="sign-in-heading">Sign in</h1>
           <p>Open your personal knowledge workspace.</p>
