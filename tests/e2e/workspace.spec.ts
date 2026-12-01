@@ -27,7 +27,7 @@ async function expectPdfPage(page: Page) {
 test("rejects anonymous document access and opens the sign-in screen", async ({ page }) => {
   const response = await page.request.get(pathFor("/api/documents", randomUUID()));
   expect(response.status()).toBe(401);
-  await page.goto("/");
+  await page.goto("/workspace");
   await expect(page).toHaveURL(/\/login$/);
   await expect(page.getByRole("button", { name: "Sign in", exact: true })).toBeVisible();
   await screenshot(page, "login");

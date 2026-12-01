@@ -2,8 +2,11 @@ import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { WorkspaceShell } from "@/components/workspace/workspace-shell";
+import { privateMetadata } from "@/lib/public-site";
 import { requireWorkspace } from "@/server/auth";
 import { AppError } from "@/server/errors";
+
+export const metadata = { title: "Workspace", ...privateMetadata };
 
 export default async function WorkspaceLayout({ children, params }: {
   children: ReactNode;

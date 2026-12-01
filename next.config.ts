@@ -1,4 +1,7 @@
 import type { NextConfig } from "next";
+import { canonicalHostPattern, privateRoutePatterns } from "./src/lib/public-site";
+
+const noIndexHeaders = [{ key: "X-Robots-Tag", value: "noindex, nofollow" }];
 
 const config: NextConfig = {
   output: "standalone",
@@ -13,15 +16,23 @@ const config: NextConfig = {
     ],
   },
   async headers() {
-    return [{
-      source: "/:path*",
-      headers: [
-        { key: "X-Content-Type-Options", value: "nosniff" },
-        { key: "Referrer-Policy", value: "same-origin" },
-        { key: "X-Frame-Options", value: "DENY" },
-        { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; worker-src 'self' blob:" },
-      ],
-    }];
+    return [
+      {
+        source: "/:path*",
+        headers: [
+          { key: "X-Content-Type-Options", value: "nosniff" },
+          { key: "Referrer-Policy", value: "same-origin" },
+          { key: "X-Frame-Options", value: "DENY" },
+          { key: "Content-Security-Policy", value: "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; form-action 'self'; worker-src 'self' blob:" },
+        ],
+      },
+      {
+        source: "/:path*",
+        missing: [{ type: "header", key: "host", value: canonicalHostPattern }],
+        headers: noIndexHeaders,
+      },
+      ...privateRoutePatterns.map((source) => ({ source, headers: noIndexHeaders })),
+    ];
   },
 };
 

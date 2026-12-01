@@ -10,6 +10,7 @@
   "scripts": {
     "dev": "next dev",
     "build": "next build",
+    "check:discoverability": "tsx --env-file-if-exists=.env scripts/check-public-site.mjs",
     "start": "node --env-file-if-exists=.env scripts/start.mjs",
     "lint": "eslint .",
     "typecheck": "next typegen && tsc --noEmit",

@@ -103,6 +103,7 @@ services:
       args:
         NEXT_PUBLIC_APP_NAME: ${NEXT_PUBLIC_APP_NAME:-Cognelle}
         NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-https://cognelle.tedyfazrin.com}
+        NEXT_PUBLIC_COGNELLE_SITE_ORIGIN: ${NEXT_PUBLIC_COGNELLE_SITE_ORIGIN:-}
     init: true
     environment: *environment
     ports:

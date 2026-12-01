@@ -2,15 +2,13 @@
 
 # Cognelle
 
-**Knowledge, thoughtfully connected.** Your personal intelligence workspace.
+Cognelle is an open-source AI knowledge workspace for multi-model chat and document questions with citations you can open and inspect. Start with an empty Library using your own AI provider key. Import sources when you want to search and cite your own material.
 
-Cognelle is a self-hosted AI intelligence workspace that combines everyday chat with personal knowledge retrieval. Start chatting with an empty Library. Import sources when you want to search and cite your own material.
-
-![Cognelle Ask showing a sourced answer and the cited PDF page in the Sources panel](docs/images/cognelle-workspace.webp)
+![Cognelle Ask shows a cited answer alongside the referenced PDF page in Sources.](public/images/cognelle-workspace.webp)
 
 ## Try Cognelle
 
-[Create a hosted account](https://cognelle.169-58-68-189.sslip.io/signup) or [run Cognelle locally](#run-with-docker-compose).
+Open [hosted Cognelle](https://cognelle.169-58-68-189.sslip.io/) or [run Cognelle locally](#run-with-docker-compose). Cognelle was built by [Mochammad Tedy Fazrin](https://tedyfazrin.com/en-US/projects/cognelle/).
 
 1. Create an account to open your personal workspace.
 2. Choose **Connect an AI provider** in Cognelle Ask. Check your key and choose a default chat model.
@@ -48,6 +46,7 @@ pnpm lint
 pnpm typecheck
 pnpm test
 pnpm build
+pnpm check:discoverability
 docker compose --env-file .env.example config --quiet
 ```
 
